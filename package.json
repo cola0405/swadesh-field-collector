@@ -1,7 +1,7 @@
 {
   "name": "swadesh-field-collector",
   "version": "1.0.0",
-  "description": "Local LAN Web app for dialect Swadesh 200-word field recording, interview prompting, QC, and streaming export.",
+  "description": "Local LAN Web app for dialect corpus collection (Swadesh 200 words + example sentences), native WAV recording, QC, and streaming export.",
   "type": "module",
   "scripts": {
     "dev:server": "node server/index.js",

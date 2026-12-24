@@ -106,6 +106,26 @@ const MIGRATIONS = [
         );
       `)
     }
+  },
+  {
+    version: 2,
+    up(database) {
+      // 区分「词汇收录」与「例句收录」，历史记录默认归为词汇收录
+      database.exec(`
+        ALTER TABLE recordings ADD COLUMN item_type TEXT NOT NULL DEFAULT 'word';
+        CREATE INDEX IF NOT EXISTS idx_recordings_item_type
+          ON recordings(batch_id, speaker_id, word_id, item_type, soft_deleted);
+      `)
+      // 跳过原因文案统一：「年轻人不会说」→「不会说」
+      database.exec(`UPDATE recordings SET skip_reason = '不会说' WHERE skip_reason = '年轻人不会说';`)
+      // 术语统一：田野采集 → 方言语料采集
+      database.exec(`
+        UPDATE settings
+        SET value = '方言 Swadesh 200 词方言语料采集'
+        WHERE key = 'project_title' AND value = '方言 Swadesh 200 词田野采集';
+        UPDATE batches SET name = REPLACE(name, '田野', '方言语料采集') WHERE name LIKE '%田野%';
+      `)
+    }
   }
 ]
 
@@ -138,7 +158,7 @@ export function runMigrations() {
   const defaultSettings = {
     admin_passcode: process.env.ADMIN_PASSCODE || '2026',
     milestone_interval: '30',
-    project_title: '方言 Swadesh 200 词田野采集'
+    project_title: '方言 Swadesh 200 词方言语料采集'
   }
 
   const upsert = db.prepare(

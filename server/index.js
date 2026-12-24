@@ -61,7 +61,7 @@ const HOST = '0.0.0.0'
 function printBanner(protocol) {
   const ips = getLanIps()
   console.log('\n======================================================')
-  console.log('  方言 Swadesh 200 词田野采集服务端已启动')
+  console.log('  方言 Swadesh 200 词方言语料采集服务端已启动')
   console.log('======================================================')
   console.log(`  本机访问 (${protocol.toUpperCase()}):`)
   console.log(`    管理后台: ${protocol}://localhost:${PORT}/admin`)
@@ -76,7 +76,7 @@ function printBanner(protocol) {
   }
   if (protocol === 'http') {
     console.log('\n  [提示] 手机浏览器在非 localhost 的 HTTP 地址下可能禁用麦克风。')
-    console.log('         田野采集建议使用: npm run start:https')
+    console.log('         方言语料采集建议使用: npm run start:https')
   } else {
     console.log('\n  [提示] 当前使用本地自签名 HTTPS 证书，手机首次访问请点击“高级 -> 继续前往”。')
   }

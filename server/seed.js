@@ -14,7 +14,7 @@ if (!existingBatch) {
       `INSERT INTO batches (code, name, location, dialect_label, milestone_interval, is_active)
        VALUES (?, ?, ?, ?, ?, 1)`
     )
-    .run('B2026_01', '2026 示范村田野试点批次', '示例村·东片区', '本地土话（示例）', 30)
+    .run('B2026_01', '2026 示范村方言语料采集试点批次', '示例村·东片区', '本地土话（示例）', 30)
   batchId = Number(res.lastInsertRowid)
 } else {
   batchId = existingBatch.id

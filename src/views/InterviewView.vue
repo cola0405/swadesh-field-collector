@@ -55,7 +55,7 @@
         </div>
 
         <div v-if="currentTopic.tips" class="tips-box">
-          <strong>田野提示：</strong>{{ currentTopic.tips }}
+          <strong>采集提示：</strong>{{ currentTopic.tips }}
         </div>
 
         <div class="nav-row">

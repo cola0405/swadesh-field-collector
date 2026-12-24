@@ -2,10 +2,10 @@
   <main class="role-page">
     <div class="role-shell">
       <div class="brand">
-        <span class="badge badge-accent">本地局域网田野采集</span>
-        <h1>方言 Swadesh 200 词采集系统</h1>
+        <span class="badge badge-accent">本地局域网方言语料采集</span>
+        <h1>方言 Swadesh 200 词方言语料采集系统</h1>
         <p class="subtitle">
-          首次访问请绑定本设备角色。绑定后将持久锁定，防止不同手机/平板在田野现场发生串扰。
+          首次访问请绑定本设备角色。绑定后将持久锁定，防止不同手机/平板在采集现场发生串扰。
           当前设备标识：<strong class="mono">{{ deviceId }}</strong>
         </p>
       </div>
@@ -14,7 +14,7 @@
         <button class="role-card card" type="button" @click="bindRole('collect')">
           <div class="role-icon collect">🎙</div>
           <h2>移动采集端</h2>
-          <p>手机/平板专用。极简大按钮，仅保留录音、重录、跳过与下一条，不暴露删除与后台入口。</p>
+          <p>手机/平板专用。极简大按钮，可分别收录词汇与例句、重录、跳过、下一条，并支持提前结束与断点续采。</p>
           <span class="role-cta">绑定为采集端 →</span>
         </button>
 

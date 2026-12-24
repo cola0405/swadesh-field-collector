@@ -53,7 +53,8 @@ router.get('/bundle', requireAdmin, (req, res) => {
        JOIN speakers s ON s.id = r.speaker_id
        JOIN words w ON w.id = r.word_id
        WHERE r.soft_deleted = 0 ${whereBatch}
-       ORDER BY b.code ASC, w.sort_order ASC, w.code ASC, s.code ASC, r.take_no ASC`
+       ORDER BY b.code ASC, w.sort_order ASC, w.code ASC, s.code ASC,
+                CASE WHEN r.item_type = 'word' THEN 0 ELSE 1 END ASC, r.take_no ASC`
     )
     .all(...(batchId ? [batchId] : []))
 
@@ -63,6 +64,7 @@ router.get('/bundle', requireAdmin, (req, res) => {
     '批次名称',
     '词目编号',
     '词目',
+    '收录类型',
     '分类',
     '发音人编号',
     '发音人姓名',
@@ -87,16 +89,22 @@ router.get('/bundle', requireAdmin, (req, res) => {
     variant: '变体对照(variant)'
   }
 
+  const itemTypeLabel = {
+    word: '词汇',
+    sentence: '例句'
+  }
+
   for (const row of rows) {
     let zipAudioPath = ''
     if (row.status === 'recorded' && row.audio_rel_path) {
       const absPath = path.join(AUDIO_DIR, row.audio_rel_path)
       if (fs.existsSync(absPath)) {
-        const ext = path.extname(row.audio_rel_path) || '.webm'
+        const ext = path.extname(row.audio_rel_path) || '.wav'
         const bDir = safeSegment(row.batch_code)
         const wDir = `${safeSegment(row.word_code)}_${safeSegment(row.word_headword)}`
         const sDir = safeSegment(row.speaker_code)
-        const fileName = `${wDir}__${sDir}__v${String(row.take_no).padStart(2, '0')}_${row.take_type}${ext}`
+        const itemType = row.item_type === 'sentence' ? 'sentence' : 'word'
+        const fileName = `${wDir}__${sDir}__${itemType}__v${String(row.take_no).padStart(2, '0')}_${row.take_type}${ext}`
         zipAudioPath = `audio/${bDir}/${wDir}/${sDir}/${fileName}`
         archive.file(absPath, { name: zipAudioPath })
       }
@@ -107,6 +115,7 @@ router.get('/bundle', requireAdmin, (req, res) => {
       row.batch_name,
       row.word_code,
       row.word_headword,
+      itemTypeLabel[row.item_type] || itemTypeLabel.word,
       row.word_category,
       row.speaker_code,
       row.speaker_name,
@@ -144,6 +153,7 @@ router.get('/bundle', requireAdmin, (req, res) => {
     md += `- 导出时间：${new Date().toLocaleString('zh-CN')}\n`
     md += `- 范围：${batchRow ? `${batchRow.name} (${batchRow.code})` : '全部批次'}\n`
     md += `- 有效音轨/跳过条目数：${rows.length}（已自动排除回收站软删除条目）\n`
+    md += `- 音频格式：原生 WAV（PCM 16bit 单声道）\n`
     md += `- 采访笔记数：${notes.length}\n\n---\n\n`
 
     if (!notes.length) {

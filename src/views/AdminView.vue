@@ -31,7 +31,7 @@
     <template v-else>
       <header class="admin-header">
         <div>
-          <h1 style="margin: 0; font-size: 22px">方言 Swadesh 200 词 · 管理与质检后台</h1>
+          <h1 style="margin: 0; font-size: 22px">方言 Swadesh 200 词 · 方言语料采集管理与质检后台</h1>
           <p class="muted" style="margin: 2px 0 0; font-size: 13px">本地局域网节点 · 音频与数据库均落盘在本地 data/ 目录</p>
         </div>
         <div style="display: flex; align-items: center; gap: 10px">
@@ -74,6 +74,12 @@
             </div>
           </div>
           <div class="card kpi-card">
+            <div class="kpi-label">已覆盖例句</div>
+            <div class="kpi-value" style="color: var(--green)">
+              {{ overview.coveredSentences }} <small>({{ overview.sentenceCoveragePercent }}% / {{ overview.totalSentences }})</small>
+            </div>
+          </div>
+          <div class="card kpi-card">
             <div class="kpi-label">待补漏词</div>
             <div class="kpi-value" style="color: var(--accent)">{{ overview.missingWordsCount }}</div>
           </div>
@@ -94,7 +100,8 @@
                 <th>姓名</th>
                 <th>年龄段</th>
                 <th>口音备注</th>
-                <th>已录词数</th>
+                <th>已录词汇</th>
+                <th>已录例句</th>
                 <th>总音轨</th>
                 <th>跳过词数</th>
               </tr>
@@ -106,6 +113,7 @@
                 <td>{{ s.age_group || '-' }}</td>
                 <td class="muted">{{ s.accent_note || '-' }}</td>
                 <td><span class="badge badge-green">{{ s.recorded_words }} / {{ overview.totalWords }}</span></td>
+                <td><span class="badge badge-green">{{ s.recorded_sentences || 0 }} / {{ overview.totalSentences }}</span></td>
                 <td>{{ s.total_takes || 0 }}</td>
                 <td>{{ s.skipped_words || 0 }}</td>
               </tr>
@@ -166,6 +174,9 @@
               <td>
                 <div class="mono muted" style="font-size: 12px">{{ r.word_code }}</div>
                 <strong>{{ r.word_headword }}</strong>
+                <span class="badge" :class="r.item_type === 'sentence' ? 'badge-amber' : ''" style="margin-left: 4px">
+                  {{ r.item_type === 'sentence' ? '例句' : '词汇' }}
+                </span>
               </td>
               <td>
                 <div>{{ r.speaker_name }}</div>
@@ -329,7 +340,7 @@
             <input v-model="newTopic.stage_label" class="input" placeholder="阶段标签（如：热身/生活/文化）" />
             <textarea v-model="newTopic.promptsText" class="textarea" rows="3" placeholder="核心问题（每行一条）"></textarea>
             <textarea v-model="newTopic.followUpsText" class="textarea" rows="2" placeholder="追问提示（每行一条）"></textarea>
-            <input v-model="newTopic.tips" class="input" placeholder="田野提示（可选）" />
+            <input v-model="newTopic.tips" class="input" placeholder="采集提示（可选）" />
             <button type="submit" class="btn btn-primary btn-sm">新增话题</button>
           </form>
 
@@ -373,7 +384,8 @@
             <div>· 导出范围：<strong>{{ activeBatchId ? batches.find(b => b.id === activeBatchId)?.name : '全部批次' }}</strong></div>
             <div>· 有效音轨数：<strong>{{ overview.recordedTakes }}</strong> 条（跳过记录 <strong>{{ overview.skippedTakes }}</strong> 条）</div>
             <div>· 自动排除回收站：<strong>{{ overview.trashedTakes }}</strong> 条</div>
-            <div>· 包含清单：<span class="mono">manifest.csv</span>（含发音人、词目、份次、类型、跳过原因与相对路径）</div>
+            <div>· 包含清单：<span class="mono">manifest.csv</span>（含发音人、词目、收录类型（词汇/例句）、份次、类型、跳过原因与相对路径）</div>
+            <div>· 音频格式：<strong>原生 WAV</strong>（PCM 16bit 单声道）</div>
           </div>
 
           <label style="display: flex; align-items: center; gap: 8px; margin: 16px 0; cursor: pointer">
@@ -405,7 +417,7 @@
       :visible="exportOverlayVisible"
       eyebrow="导出完成"
       title="资料包已安全打包"
-      message="感谢您耐心组织本次田野采集！这些珍贵的地方声音与记录已经整理归档，随时可用于研究与文化留存。"
+      message="感谢您耐心组织本次方言语料采集！这些珍贵的地方声音与记录已经整理归档，随时可用于研究与文化留存。"
       primary-text="返回后台"
       @close="exportOverlayVisible = false"
     />
@@ -438,6 +450,9 @@ const activeBatchId = ref(null)
 const overview = ref({
   totalWords: 0,
   coveredWords: 0,
+  totalSentences: 0,
+  coveredSentences: 0,
+  sentenceCoveragePercent: 0,
   missingWordsCount: 0,
   recordedTakes: 0,
   skippedTakes: 0,

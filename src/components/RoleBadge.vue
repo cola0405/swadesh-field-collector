@@ -10,7 +10,7 @@
       <div class="modal-panel">
         <h3 style="margin: 0 0 6px">设备角色已锁定</h3>
         <p style="margin: 0 0 16px; color: var(--muted); font-size: 14px">
-          当前设备（<span class="mono">{{ deviceId }}</span>）已绑定为 <strong>{{ roleLabel }}</strong>。为防止田野采集数据串扰，切换角色需输入管理口令解锁。
+          当前设备（<span class="mono">{{ deviceId }}</span>）已绑定为 <strong>{{ roleLabel }}</strong>。为防止方言语料采集数据串扰，切换角色需输入管理口令解锁。
         </p>
 
         <label class="field-label">管理口令</label>

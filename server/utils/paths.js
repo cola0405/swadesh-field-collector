@@ -33,5 +33,5 @@ export function extFromMime(mimeType = '', originalName = '') {
   if (mime.includes('mpeg') || mime.includes('mp3')) return '.mp3'
   const ext = path.extname(originalName || '').toLowerCase()
   if (ext && /^\.[a-z0-9]{2,5}$/.test(ext)) return ext
-  return '.webm'
+  return '.wav'
 }

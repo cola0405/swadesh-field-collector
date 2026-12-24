@@ -43,8 +43,9 @@ function parseJsonArray(raw) {
 router.get('/overview', (req, res) => {
   const batchId = req.query.batchId ? Number(req.query.batchId) : null
   const activeWords = db
-    .prepare('SELECT id, code, headword, category, sort_order FROM words WHERE is_active = 1 ORDER BY sort_order ASC, id ASC')
+    .prepare('SELECT id, code, headword, category, example_sentence, sort_order FROM words WHERE is_active = 1 ORDER BY sort_order ASC, id ASC')
     .all()
+  const sentenceWords = activeWords.filter((w) => String(w.example_sentence || '').trim())
 
   const batchFilter = batchId ? 'AND batch_id = ?' : ''
   const batchParams = batchId ? [batchId] : []
@@ -63,33 +64,45 @@ router.get('/overview', (req, res) => {
   const coveredWordRows = db
     .prepare(
       `SELECT DISTINCT word_id FROM recordings
-       WHERE soft_deleted = 0 AND status = 'recorded' ${batchFilter}`
+       WHERE soft_deleted = 0 AND status = 'recorded' AND item_type = 'word' ${batchFilter}`
     )
     .all(...batchParams)
   const coveredSet = new Set(coveredWordRows.map((r) => r.word_id))
   const missingWords = activeWords.filter((w) => !coveredSet.has(w.id))
 
+  const coveredSentenceRows = db
+    .prepare(
+      `SELECT DISTINCT word_id FROM recordings
+       WHERE soft_deleted = 0 AND status = 'recorded' AND item_type = 'sentence' ${batchFilter}`
+    )
+    .all(...batchParams)
+  const coveredSentenceSet = new Set(coveredSentenceRows.map((r) => r.word_id))
+  const coveredSentences = sentenceWords.filter((w) => coveredSentenceSet.has(w.id)).length
+
   const skippedOnlyRows = db
     .prepare(
       `SELECT DISTINCT word_id FROM recordings
-       WHERE soft_deleted = 0 AND status = 'skipped' ${batchFilter}`
+       WHERE soft_deleted = 0 AND status = 'skipped' AND item_type = 'word' ${batchFilter}`
     )
     .all(...batchParams)
   const skippedSet = new Set(skippedOnlyRows.map((r) => r.word_id))
 
+  const speakerBatchCond = batchId ? 'AND r.batch_id = ?' : ''
+  const speakerParams = batchId ? [batchId, batchId, batchId, batchId] : []
   const speakers = db
     .prepare(
       `SELECT s.id, s.code, s.name, s.gender, s.age_group, s.accent_note, s.batch_id,
-              COUNT(DISTINCT CASE WHEN r.soft_deleted = 0 AND r.status = 'recorded' ${batchId ? 'AND r.batch_id = ?' : ''} THEN r.word_id END) AS recorded_words,
-              COUNT(DISTINCT CASE WHEN r.soft_deleted = 0 AND r.status = 'skipped' ${batchId ? 'AND r.batch_id = ?' : ''} THEN r.word_id END) AS skipped_words,
-              SUM(CASE WHEN r.soft_deleted = 0 AND r.status = 'recorded' ${batchId ? 'AND r.batch_id = ?' : ''} THEN 1 ELSE 0 END) AS total_takes
+              COUNT(DISTINCT CASE WHEN r.soft_deleted = 0 AND r.status = 'recorded' AND r.item_type = 'word' ${speakerBatchCond} THEN r.word_id END) AS recorded_words,
+              COUNT(DISTINCT CASE WHEN r.soft_deleted = 0 AND r.status = 'recorded' AND r.item_type = 'sentence' ${speakerBatchCond} THEN r.word_id END) AS recorded_sentences,
+              COUNT(DISTINCT CASE WHEN r.soft_deleted = 0 AND r.status = 'skipped' AND r.item_type = 'word' ${speakerBatchCond} THEN r.word_id END) AS skipped_words,
+              SUM(CASE WHEN r.soft_deleted = 0 AND r.status = 'recorded' ${speakerBatchCond} THEN 1 ELSE 0 END) AS total_takes
        FROM speakers s
        LEFT JOIN recordings r ON r.speaker_id = s.id
        WHERE s.is_active = 1
        GROUP BY s.id
        ORDER BY s.id ASC`
     )
-    .all(...(batchId ? [batchId, batchId, batchId] : []))
+    .all(...speakerParams)
 
   const noteCountRow = db
     .prepare(`SELECT COUNT(*) AS cnt FROM interview_notes WHERE 1=1 ${batchFilter}`)
@@ -100,6 +113,9 @@ router.get('/overview', (req, res) => {
     coveredWords: coveredSet.size,
     missingWordsCount: missingWords.length,
     skippedWordsCount: [...skippedSet].filter((id) => !coveredSet.has(id)).length,
+    totalSentences: sentenceWords.length,
+    coveredSentences,
+    sentenceCoveragePercent: sentenceWords.length ? Math.round((coveredSentences / sentenceWords.length) * 100) : 0,
     recordedTakes: Number(counts?.recorded_takes) || 0,
     skippedTakes: Number(counts?.skipped_takes) || 0,
     trashedTakes: Number(counts?.trashed_takes) || 0,
@@ -505,7 +521,7 @@ router.delete('/notes/:id', (req, res) => {
 // Settings
 router.get('/settings', (_req, res) => {
   res.json({
-    project_title: getSetting('project_title', '方言 Swadesh 200 词田野采集'),
+    project_title: getSetting('project_title', '方言 Swadesh 200 词方言语料采集'),
     milestone_interval: Number(getSetting('milestone_interval', '30')) || 30,
     admin_passcode_hint: '口令已设置（可在下方更新）'
   })
