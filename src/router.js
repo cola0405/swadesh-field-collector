@@ -18,7 +18,8 @@ const router = createRouter({
   routes
 })
 
-// Device role lock guard: prevents cross-role switching without explicit unlock
+// Device role lock guard: prevents accidental cross-role switching on mobile devices.
+// 管理后台（PC）始终允许直接访问，避免被手机上遗留的角色锁定重定向。
 router.beforeEach((to) => {
   const lockedRole = getLockedRole()
 
@@ -27,6 +28,9 @@ router.beforeEach((to) => {
   }
 
   if (to.meta.role && lockedRole && to.meta.role !== lockedRole) {
+    if (to.meta.role === 'admin' || lockedRole === 'admin') {
+      return true
+    }
     return `/${lockedRole}`
   }
 

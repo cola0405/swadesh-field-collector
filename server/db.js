@@ -223,6 +223,17 @@ const MIGRATIONS = [
         }
       }
     }
+  },
+  {
+    version: 5,
+    up(database) {
+      // 录音人归属到具体批次：历史「不限批次」的录音人归入最早批次，避免后台按批次管理时不可见
+      database.exec(`
+        UPDATE speakers
+        SET batch_id = (SELECT id FROM batches ORDER BY id ASC LIMIT 1)
+        WHERE batch_id IS NULL AND EXISTS (SELECT 1 FROM batches);
+      `)
+    }
   }
 ]
 

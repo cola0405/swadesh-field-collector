@@ -35,7 +35,7 @@
           <select v-model="selectedBatchId" class="select big-select">
             <option :value="null" disabled>请选择批次</option>
             <option v-for="b in batches" :key="b.id" :value="b.id">
-              {{ b.name }}（{{ b.code }}）
+              {{ b.name }}
             </option>
           </select>
         </div>
@@ -399,9 +399,16 @@ const milestone = ref({
 })
 
 const filteredSpeakers = computed(() => {
-  if (!selectedBatchId.value) return speakers.value
-  const match = speakers.value.filter((s) => !s.batch_id || s.batch_id === selectedBatchId.value)
-  return match.length ? match : speakers.value
+  if (!selectedBatchId.value) return []
+  return speakers.value.filter((s) => s.batch_id === selectedBatchId.value)
+})
+
+watch(selectedBatchId, (batchId) => {
+  if (!selectedSpeakerId.value) return
+  const spk = speakers.value.find((s) => s.id === selectedSpeakerId.value)
+  if (!spk || spk.batch_id !== batchId) {
+    selectedSpeakerId.value = null
+  }
 })
 
 const currentBatch = computed(() => batches.value.find((b) => b.id === selectedBatchId.value) || null)
@@ -1098,7 +1105,8 @@ onMounted(async () => {
   const saved = loadSessionState()
   if (saved) {
     if (batches.value.some((b) => b.id === saved.batchId)) selectedBatchId.value = saved.batchId
-    if (speakers.value.some((s) => s.id === saved.speakerId)) selectedSpeakerId.value = saved.speakerId
+    const spk = speakers.value.find((s) => s.id === saved.speakerId)
+    if (spk && spk.batch_id === selectedBatchId.value) selectedSpeakerId.value = saved.speakerId
   }
 
   await refreshPendingCount()

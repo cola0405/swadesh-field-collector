@@ -44,6 +44,36 @@ function resolveListId(raw) {
   return row ? row.id : null
 }
 
+function pad2(n) {
+  return String(n).padStart(2, '0')
+}
+
+function generateBatchCode() {
+  const d = new Date()
+  const ymd = `${d.getFullYear()}${pad2(d.getMonth() + 1)}${pad2(d.getDate())}`
+  let seq = 1
+  let code = ''
+  do {
+    code = `B${ymd}_${pad2(seq++)}`
+  } while (db.prepare('SELECT id FROM batches WHERE code = ?').get(code))
+  return code
+}
+
+function generateSpeakerCode() {
+  const rows = db.prepare("SELECT code FROM speakers WHERE code LIKE 'SPK%'").all()
+  let max = 0
+  for (const r of rows) {
+    const m = /^SPK(\d+)$/i.exec(String(r.code || ''))
+    if (m) max = Math.max(max, Number(m[1]))
+  }
+  let next = max + 1
+  let code = ''
+  do {
+    code = `SPK${String(next++).padStart(2, '0')}`
+  } while (db.prepare('SELECT id FROM speakers WHERE code = ?').get(code))
+  return code
+}
+
 router.get('/overview', (req, res) => {
   const batchId = req.query.batchId ? Number(req.query.batchId) : null
   const listId = req.query.listId ? Number(req.query.listId) : null
@@ -102,17 +132,19 @@ router.get('/overview', (req, res) => {
   const speakerBatchCond = batchId ? 'AND r.batch_id = ?' : ''
   const speakerListCond = listId ? 'AND r.word_id IN (SELECT id FROM words WHERE list_id = ?)' : ''
   const condParams = [...(batchId ? [batchId] : []), ...(listId ? [listId] : [])]
-  const speakerParams = [...condParams, ...condParams, ...condParams, ...condParams]
+  const speakerParams = [...condParams, ...condParams, ...condParams, ...condParams, ...(batchId ? [batchId] : [])]
   const speakers = db
     .prepare(
       `SELECT s.id, s.code, s.name, s.gender, s.age_group, s.accent_note, s.batch_id, s.word_list_id, s.is_active,
+              b.name AS batch_name,
               COUNT(DISTINCT CASE WHEN r.soft_deleted = 0 AND r.status = 'recorded' AND r.item_type = 'word' ${speakerBatchCond} ${speakerListCond} THEN r.word_id END) AS recorded_words,
               COUNT(DISTINCT CASE WHEN r.soft_deleted = 0 AND r.status = 'recorded' AND r.item_type = 'sentence' ${speakerBatchCond} ${speakerListCond} THEN r.word_id END) AS recorded_sentences,
               COUNT(DISTINCT CASE WHEN r.soft_deleted = 0 AND r.status = 'skipped' AND r.item_type = 'word' ${speakerBatchCond} ${speakerListCond} THEN r.word_id END) AS skipped_words,
               SUM(CASE WHEN r.soft_deleted = 0 AND r.status = 'recorded' ${speakerBatchCond} ${speakerListCond} THEN 1 ELSE 0 END) AS total_takes
        FROM speakers s
+       LEFT JOIN batches b ON b.id = s.batch_id
        LEFT JOIN recordings r ON r.speaker_id = s.id
-       WHERE s.is_active = 1
+       WHERE s.is_active = 1 ${batchId ? 'AND s.batch_id = ?' : ''}
        GROUP BY s.id
        ORDER BY s.id ASC`
     )
@@ -245,7 +277,7 @@ router.get('/batches', (_req, res) => {
 })
 
 router.post('/batches', (req, res) => {
-  const code = String(req.body?.code || '').trim()
+  let code = String(req.body?.code || '').trim()
   const name = String(req.body?.name || '').trim()
   const location = String(req.body?.location || '').trim()
   const dialectLabel = String(req.body?.dialect_label || '').trim()
@@ -253,8 +285,9 @@ router.post('/batches', (req, res) => {
   const milestoneInterval = Math.max(5, Number(req.body?.milestone_interval) || defaultMilestone)
   const wordListId = resolveListId(req.body?.word_list_id)
 
-  if (!code || !name) return res.status(400).json({ error: '批次编号和名称必填' })
+  if (!name) return res.status(400).json({ error: '批次名称必填' })
   if (!wordListId) return res.status(400).json({ error: '指定的词表不存在' })
+  if (!code) code = generateBatchCode()
   try {
     const info = db
       .prepare(
@@ -320,7 +353,7 @@ router.get('/speakers', (_req, res) => {
 })
 
 router.post('/speakers', (req, res) => {
-  const code = String(req.body?.code || '').trim()
+  let code = String(req.body?.code || '').trim()
   const name = String(req.body?.name || '').trim()
   const gender = String(req.body?.gender || '').trim()
   const ageGroup = String(req.body?.age_group || '').trim()
@@ -332,7 +365,11 @@ router.post('/speakers', (req, res) => {
     if (!wordListId) return res.status(400).json({ error: '指定的词表不存在' })
   }
 
-  if (!code || !name) return res.status(400).json({ error: '录音人编号与姓名必填' })
+  if (!name) return res.status(400).json({ error: '录音人姓名必填' })
+  if (!batchId) return res.status(400).json({ error: '请先选择所属批次' })
+  const batchRow = db.prepare('SELECT id FROM batches WHERE id = ?').get(batchId)
+  if (!batchRow) return res.status(400).json({ error: '所属批次不存在' })
+  if (!code) code = generateSpeakerCode()
   try {
     const info = db
       .prepare(

@@ -75,7 +75,7 @@
           </select>
           <select v-model="selectedSpeakerId" class="select">
             <option :value="null">关联受访人（可选）</option>
-            <option v-for="s in speakers" :key="s.id" :value="s.id">{{ s.name }} ({{ s.code }})</option>
+            <option v-for="s in filteredSpeakers" :key="s.id" :value="s.id">{{ s.name }} ({{ s.code }})</option>
           </select>
         </div>
 
@@ -103,7 +103,7 @@
 
 <script setup>
 // Deliberately NO microphone, NO MediaRecorder, NO Web Audio API imported here.
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, watch, onMounted } from 'vue'
 import RoleBadge from '../components/RoleBadge.vue'
 import { apiFetch } from '../lib/api.js'
 import { getDeviceId } from '../lib/deviceLock.js'
@@ -122,9 +122,20 @@ const savingNote = ref(false)
 const noteSavedTip = ref('')
 
 const currentQuestion = computed(() => questions.value[currentIndex.value] || null)
+const filteredSpeakers = computed(() => {
+  if (!selectedBatchId.value) return speakers.value
+  return speakers.value.filter((s) => s.batch_id === selectedBatchId.value)
+})
 
-async function loadBootstrap() {
-  loading.value = true
+watch(selectedBatchId, () => {
+  if (!selectedSpeakerId.value) return
+  const spk = speakers.value.find((s) => s.id === selectedSpeakerId.value)
+  if (!spk || (selectedBatchId.value && spk.batch_id !== selectedBatchId.value)) {
+    selectedSpeakerId.value = null
+  }
+})
+
+async function loadBootstrap() {  loading.value = true
   error.value = ''
   try {
     const data = await apiFetch('/api/interview/bootstrap')

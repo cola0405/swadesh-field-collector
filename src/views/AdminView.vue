@@ -37,7 +37,7 @@
         <div style="display: flex; align-items: center; gap: 10px">
           <select v-model="activeBatchId" class="select" style="width: auto; min-width: 180px; padding: 7px 10px" @change="onBatchChange">
             <option :value="null">全部批次</option>
-            <option v-for="b in batches" :key="b.id" :value="b.id">{{ b.name }} ({{ b.code }})</option>
+            <option v-for="b in batches" :key="b.id" :value="b.id">{{ b.name }}</option>
           </select>
           <RoleBadge role="admin" />
           <button type="button" class="btn btn-secondary btn-sm" @click="logout">退出</button>
@@ -110,6 +110,7 @@
               <tr>
                 <th>编号</th>
                 <th>姓名</th>
+                <th v-if="!activeBatchId">所属批次</th>
                 <th>年龄段</th>
                 <th>口音备注</th>
                 <th>已录词汇</th>
@@ -122,6 +123,7 @@
               <tr v-for="s in overview.speakers" :key="s.id">
                 <td class="mono">{{ s.code }}</td>
                 <td><strong>{{ s.name }}</strong></td>
+                <td v-if="!activeBatchId">{{ s.batch_name || '-' }}</td>
                 <td>{{ s.age_group || '-' }}</td>
                 <td class="muted">{{ s.accent_note || '-' }}</td>
                 <td><span class="badge badge-green">{{ s.recorded_words }} / {{ overview.totalWords }}</span></td>
@@ -254,9 +256,11 @@
       <section v-if="activeTab === 'people'" class="two-col">
         <div class="card section-card">
           <h3>采集批次管理</h3>
+          <p class="muted small" style="margin: 0 0 10px">
+            批次编号由系统自动生成，只需填写批次名称即可辨识。点击批次可切换右侧该批次的录音人。
+          </p>
           <form class="inline-form" @submit.prevent="createBatch">
-            <input v-model="newBatch.code" class="input" placeholder="批次编号 (如 B2026_02)" required />
-            <input v-model="newBatch.name" class="input" placeholder="批次名称" required />
+            <input v-model="newBatch.name" class="input" placeholder="批次名称（必填）" required />
             <input v-model="newBatch.location" class="input" placeholder="采集地点（可选）" />
             <input v-model="newBatch.dialect_label" class="input" placeholder="方言点标签（可选）" />
             <select v-model="newBatch.word_list_id" class="select">
@@ -269,11 +273,16 @@
             <button type="submit" class="btn btn-primary btn-sm">新建批次</button>
           </form>
           <ul class="simple-list">
-            <li v-for="b in batches" :key="b.id" class="list-item">
+            <li
+              v-for="b in batches"
+              :key="b.id"
+              class="list-item batch-row"
+              :class="{ 'row-active': selectedPeopleBatchId === b.id }"
+              @click="selectPeopleBatch(b.id)"
+            >
               <template v-if="editingBatchId === b.id">
-                <div class="inline-form" style="flex: 1">
+                <div class="inline-form" style="flex: 1" @click.stop>
                   <div class="edit-grid">
-                    <input v-model="batchEdit.code" class="input" placeholder="批次编号" />
                     <input v-model="batchEdit.name" class="input" placeholder="批次名称" />
                     <input v-model="batchEdit.location" class="input" placeholder="采集地点" />
                     <input v-model="batchEdit.dialect_label" class="input" placeholder="方言点标签" />
@@ -288,112 +297,119 @@
                     <input v-model="batchEdit.is_active" type="checkbox" /> 启用该批次（采集端可见）
                   </label>
                   <div class="edit-actions">
-                    <button type="button" class="btn btn-primary btn-sm" @click="saveBatch(b.id)">保存修改</button>
-                    <button type="button" class="btn btn-ghost btn-sm" @click="editingBatchId = null">取消</button>
+                    <button type="button" class="btn btn-primary btn-sm" @click.stop="saveBatch(b.id)">保存修改</button>
+                    <button type="button" class="btn btn-ghost btn-sm" @click.stop="editingBatchId = null">取消</button>
                   </div>
                 </div>
               </template>
               <template v-else>
                 <div>
-                  <strong>{{ b.name }}</strong> <span class="mono muted">{{ b.code }}</span>
+                  <strong>{{ b.name }}</strong>
                   <span v-if="!b.is_active" class="badge badge-amber" style="margin-left: 4px">已停用</span>
+                  <span v-if="selectedPeopleBatchId === b.id" class="badge badge-green" style="margin-left: 4px">当前管理</span>
                   <div class="muted small">
-                    {{ b.location || '未填地点' }} · 词表：{{ b.word_list_name || '默认词表' }} · 每 {{ b.milestone_interval }} 条触发致谢
+                    {{ b.location || '未填地点' }} · 词表：{{ b.word_list_name || '默认词表' }} · 每 {{ b.milestone_interval }} 条致谢
+                  </div>
+                  <div class="muted small">
+                    录音人：{{ batchSpeakerCount(b.id) }} 人
                   </div>
                 </div>
-                <button type="button" class="btn btn-secondary btn-sm" @click="startEditBatch(b)">编辑</button>
+                <button type="button" class="btn btn-secondary btn-sm" @click.stop="startEditBatch(b)">编辑批次</button>
               </template>
             </li>
           </ul>
         </div>
 
         <div class="card section-card">
-          <h3>录音人 / 发音人管理</h3>
-          <form class="inline-form" @submit.prevent="createSpeaker">
-            <input v-model="newSpeaker.code" class="input" placeholder="编号 (如 SPK04)" required />
-            <input v-model="newSpeaker.name" class="input" placeholder="称呼/姓名" required />
-            <div class="edit-grid">
-              <select v-model="newSpeaker.gender" class="select">
-                <option value="">性别（可选）</option>
-                <option value="男">男</option>
-                <option value="女">女</option>
+          <h3>
+            录音人管理
+            <span v-if="selectedPeopleBatch" class="badge badge-green" style="margin-left: 6px">{{ selectedPeopleBatch.name }}</span>
+          </h3>
+          <template v-if="!selectedPeopleBatch">
+            <p class="muted small" style="margin: 0">请先在左侧创建或选择一个批次，再为该批次添加录音人。</p>
+          </template>
+          <template v-else>
+            <p class="muted small" style="margin: 0 0 10px">
+              每个批次独立管理自己的录音人，互不影响。录音人编号由系统自动生成（用于音频文件命名），只需填写姓名/称呼。
+            </p>
+            <form class="inline-form" @submit.prevent="createSpeaker">
+              <input v-model="newSpeaker.name" class="input" placeholder="姓名 / 称呼（必填）" required />
+              <div class="edit-grid">
+                <select v-model="newSpeaker.gender" class="select">
+                  <option value="">性别（可选）</option>
+                  <option value="男">男</option>
+                  <option value="女">女</option>
+                </select>
+                <select v-model="newSpeaker.age_group" class="select">
+                  <option value="">年龄段（可选）</option>
+                  <option value="65+岁">65+岁（老派）</option>
+                  <option value="50-64岁">50-64岁</option>
+                  <option value="35-49岁">35-49岁</option>
+                  <option value="20-34岁">20-34岁（新派）</option>
+                </select>
+              </div>
+              <input v-model="newSpeaker.accent_note" class="input" placeholder="口音/背景备注" />
+              <select v-model="newSpeaker.word_list_id" class="select">
+                <option :value="null">词表：跟随批次</option>
+                <option v-for="wl in wordLists" :key="wl.id" :value="wl.id">
+                  {{ wl.name }}（{{ wl.word_count }} 词）
+                </option>
               </select>
-              <select v-model="newSpeaker.age_group" class="select">
-                <option value="">年龄段（可选）</option>
-                <option value="65+岁">65+岁（老派）</option>
-                <option value="50-64岁">50-64岁</option>
-                <option value="35-49岁">35-49岁</option>
-                <option value="20-34岁">20-34岁（新派）</option>
-              </select>
-            </div>
-            <input v-model="newSpeaker.accent_note" class="input" placeholder="口音/背景备注" />
-            <select v-model="newSpeaker.batch_id" class="select">
-              <option :value="null">不限批次</option>
-              <option v-for="b in batches" :key="b.id" :value="b.id">{{ b.name }}</option>
-            </select>
-            <select v-model="newSpeaker.word_list_id" class="select">
-              <option :value="null">词表：跟随批次</option>
-              <option v-for="wl in wordLists" :key="wl.id" :value="wl.id">
-                {{ wl.name }}（{{ wl.word_count }} 词）
-              </option>
-            </select>
-            <button type="submit" class="btn btn-primary btn-sm">添加录音人</button>
-          </form>
-          <ul class="simple-list">
-            <li v-for="s in speakers" :key="s.id" class="list-item">
-              <template v-if="editingSpeakerId === s.id">
-                <div class="inline-form" style="flex: 1">
-                  <div class="edit-grid">
-                    <input v-model="speakerEdit.code" class="input" placeholder="编号" />
-                    <input v-model="speakerEdit.name" class="input" placeholder="称呼/姓名" />
-                    <select v-model="speakerEdit.gender" class="select">
-                      <option value="">性别（可选）</option>
-                      <option value="男">男</option>
-                      <option value="女">女</option>
-                    </select>
-                    <select v-model="speakerEdit.age_group" class="select">
-                      <option value="">年龄段（可选）</option>
-                      <option value="65+岁">65+岁（老派）</option>
-                      <option value="50-64岁">50-64岁</option>
-                      <option value="35-49岁">35-49岁</option>
-                      <option value="20-34岁">20-34岁（新派）</option>
-                    </select>
-                    <input v-model="speakerEdit.accent_note" class="input" placeholder="口音/背景备注" />
-                    <select v-model="speakerEdit.batch_id" class="select">
-                      <option :value="null">不限批次</option>
-                      <option v-for="b in batches" :key="b.id" :value="b.id">{{ b.name }}</option>
-                    </select>
+              <button type="submit" class="btn btn-primary btn-sm">添加到「{{ selectedPeopleBatch.name }}」</button>
+            </form>
+            <p v-if="!batchSpeakers.length" class="muted small" style="margin: 14px 0 0">该批次暂无录音人，请在上方添加。</p>
+            <ul v-else class="simple-list">
+              <li v-for="s in batchSpeakers" :key="s.id" class="list-item">
+                <template v-if="editingSpeakerId === s.id">
+                  <div class="inline-form" style="flex: 1">
+                    <div class="edit-grid">
+                      <input v-model="speakerEdit.name" class="input" placeholder="姓名 / 称呼" />
+                      <select v-model="speakerEdit.gender" class="select">
+                        <option value="">性别（可选）</option>
+                        <option value="男">男</option>
+                        <option value="女">女</option>
+                      </select>
+                      <select v-model="speakerEdit.age_group" class="select">
+                        <option value="">年龄段（可选）</option>
+                        <option value="65+岁">65+岁（老派）</option>
+                        <option value="50-64岁">50-64岁</option>
+                        <option value="35-49岁">35-49岁</option>
+                        <option value="20-34岁">20-34岁（新派）</option>
+                      </select>
+                      <input v-model="speakerEdit.accent_note" class="input" placeholder="口音/背景备注" />
+                    </div>
                     <select v-model="speakerEdit.word_list_id" class="select">
                       <option :value="null">词表：跟随批次</option>
                       <option v-for="wl in wordLists" :key="wl.id" :value="wl.id">
                         {{ wl.name }}（{{ wl.word_count }} 词）
                       </option>
                     </select>
+                    <label class="checkbox-row">
+                      <input v-model="speakerEdit.is_active" type="checkbox" /> 启用该录音人（采集端可见）
+                    </label>
+                    <div class="edit-actions">
+                      <button type="button" class="btn btn-primary btn-sm" @click="saveSpeaker(s.id)">保存修改</button>
+                      <button type="button" class="btn btn-ghost btn-sm" @click="editingSpeakerId = null">取消</button>
+                    </div>
                   </div>
-                  <label class="checkbox-row">
-                    <input v-model="speakerEdit.is_active" type="checkbox" /> 启用该录音人（采集端可见）
-                  </label>
-                  <div class="edit-actions">
-                    <button type="button" class="btn btn-primary btn-sm" @click="saveSpeaker(s.id)">保存修改</button>
-                    <button type="button" class="btn btn-ghost btn-sm" @click="editingSpeakerId = null">取消</button>
+                </template>
+                <template v-else>
+                  <div>
+                    <strong>{{ s.name }}</strong>
+                    <span class="mono muted" style="margin-left: 4px; font-size: 12px">编号 {{ s.code }}</span>
+                    <span v-if="!s.is_active" class="badge badge-amber" style="margin-left: 4px">已停用</span>
+                    <div class="muted small">
+                      {{ s.gender || '性别未填' }} · {{ s.age_group || '未填年龄段' }} · {{ s.accent_note || '无备注' }}
+                    </div>
+                    <div class="muted small">
+                      词表：{{ s.word_list_name ? s.word_list_name : '跟随批次' }}
+                    </div>
                   </div>
-                </div>
-              </template>
-              <template v-else>
-                <div>
-                  <strong>{{ s.name }}</strong> <span class="mono muted">{{ s.code }}</span>
-                  <span v-if="!s.is_active" class="badge badge-amber" style="margin-left: 4px">已停用</span>
-                  <div class="muted small">
-                    {{ s.gender || '性别未填' }} · {{ s.age_group || '未填年龄段' }} · {{ s.accent_note || '无备注' }}
-                  </div>
-                  <div class="muted small">
-                    批次：{{ s.batch_name || '不限批次' }} · 词表：{{ s.word_list_name ? s.word_list_name : '跟随批次' }}
-                  </div>
-                </div>
-                <button type="button" class="btn btn-secondary btn-sm" @click="startEditSpeaker(s)">编辑</button>
-              </template>
-            </li>
-          </ul>
+                  <button type="button" class="btn btn-secondary btn-sm" @click="startEditSpeaker(s)">编辑</button>
+                </template>
+              </li>
+            </ul>
+          </template>
         </div>
       </section>
 
@@ -674,8 +690,8 @@ const qcFilters = ref({
   q: ''
 })
 
-const newBatch = ref({ code: '', name: '', location: '', dialect_label: '', word_list_id: null, milestone_interval: 30 })
-const newSpeaker = ref({ code: '', name: '', gender: '', age_group: '', accent_note: '', batch_id: null, word_list_id: null })
+const newBatch = ref({ name: '', location: '', dialect_label: '', word_list_id: null, milestone_interval: 30 })
+const newSpeaker = ref({ name: '', gender: '', age_group: '', accent_note: '', word_list_id: null, batch_id: null })
 const newWord = ref({ code: '', headword: '', category: '通用', hint: '', example_sentence: '' })
 const importJson = ref('')
 const newList = ref({ code: '', name: '', description: '' })
@@ -695,10 +711,27 @@ const listEdit = ref({})
 const editingQuestionId = ref(null)
 const questionEditText = ref('')
 const activeLexiconListId = ref(null)
+const selectedPeopleBatchId = ref(null)
 
 const activeLexiconList = computed(
   () => wordLists.value.find((wl) => wl.id === activeLexiconListId.value) || null
 )
+const selectedPeopleBatch = computed(
+  () => batches.value.find((b) => b.id === selectedPeopleBatchId.value) || null
+)
+const batchSpeakers = computed(() =>
+  speakers.value.filter((s) => s.batch_id === selectedPeopleBatchId.value)
+)
+
+function batchSpeakerCount(batchId) {
+  return speakers.value.filter((s) => s.batch_id === batchId).length
+}
+
+function selectPeopleBatch(batchId) {
+  selectedPeopleBatchId.value = batchId
+  editingSpeakerId.value = null
+  newSpeaker.value.batch_id = batchId
+}
 
 function takeTypeText(t) {
   if (t === 'rerecord') return '重录'
@@ -775,6 +808,11 @@ async function refreshAll() {
     newBatch.value.word_list_id = activeLexiconListId.value
     newBatch.value.milestone_interval = settings.value.milestone_interval || 30
   }
+  if (!selectedPeopleBatchId.value || !batches.value.some((b) => b.id === selectedPeopleBatchId.value)) {
+    selectedPeopleBatchId.value = batches.value[0]?.id || null
+    editingSpeakerId.value = null
+  }
+  newSpeaker.value.batch_id = selectedPeopleBatchId.value
 
   if (activeTab.value === 'qc') await loadRecordings()
   if (activeTab.value === 'lexicon') await loadWords()
@@ -823,15 +861,15 @@ async function purgeRecording(r) {
 // ---------- Batches ----------
 async function createBatch() {
   try {
-    await apiFetch('/api/admin/batches', { method: 'POST', body: newBatch.value })
+    const res = await apiFetch('/api/admin/batches', { method: 'POST', body: newBatch.value })
     newBatch.value = {
-      code: '',
       name: '',
       location: '',
       dialect_label: '',
       word_list_id: activeLexiconListId.value,
       milestone_interval: settings.value.milestone_interval || 30
     }
+    if (res.batch?.id) selectedPeopleBatchId.value = res.batch.id
     await refreshAll()
   } catch (e) {
     alert(e.message)
@@ -841,7 +879,6 @@ async function createBatch() {
 function startEditBatch(b) {
   editingBatchId.value = b.id
   batchEdit.value = {
-    code: b.code,
     name: b.name,
     location: b.location || '',
     dialect_label: b.dialect_label || '',
@@ -861,11 +898,15 @@ async function saveBatch(id) {
   }
 }
 
-// ---------- Speakers ----------
+// ---------- Speakers (per batch) ----------
 async function createSpeaker() {
+  if (!selectedPeopleBatchId.value) return alert('请先选择批次')
   try {
-    await apiFetch('/api/admin/speakers', { method: 'POST', body: newSpeaker.value })
-    newSpeaker.value = { code: '', name: '', gender: '', age_group: '', accent_note: '', batch_id: null, word_list_id: null }
+    await apiFetch('/api/admin/speakers', {
+      method: 'POST',
+      body: { ...newSpeaker.value, batch_id: selectedPeopleBatchId.value }
+    })
+    newSpeaker.value = { name: '', gender: '', age_group: '', accent_note: '', word_list_id: null, batch_id: selectedPeopleBatchId.value }
     await refreshAll()
   } catch (e) {
     alert(e.message)
@@ -875,12 +916,10 @@ async function createSpeaker() {
 function startEditSpeaker(s) {
   editingSpeakerId.value = s.id
   speakerEdit.value = {
-    code: s.code,
     name: s.name,
     gender: s.gender || '',
     age_group: s.age_group || '',
     accent_note: s.accent_note || '',
-    batch_id: s.batch_id || null,
     word_list_id: s.word_list_id || null,
     is_active: !!s.is_active
   }
@@ -1292,6 +1331,17 @@ onMounted(async () => {
 }
 .simple-list li.list-item {
   align-items: flex-start;
+}
+.simple-list li.batch-row {
+  cursor: pointer;
+  border-radius: 8px;
+  padding: 10px 8px;
+}
+.simple-list li.batch-row:hover {
+  background: var(--surface-alt);
+}
+.simple-list li.batch-row.row-active {
+  background: var(--surface-alt);
 }
 
 .edit-grid {

@@ -211,7 +211,7 @@ router.post('/upload', upload.single('audio'), (req, res) => {
   }
 
   const batch = db.prepare('SELECT id, code FROM batches WHERE id = ?').get(batchId)
-  const speaker = db.prepare('SELECT id, code FROM speakers WHERE id = ?').get(speakerId)
+  const speaker = db.prepare('SELECT id, code, name FROM speakers WHERE id = ?').get(speakerId)
   const word = db.prepare('SELECT id, code, headword, example_sentence FROM words WHERE id = ?').get(wordId)
 
   if (!batch || !speaker || !word) {
@@ -230,7 +230,7 @@ router.post('/upload', upload.single('audio'), (req, res) => {
   const ext = extFromMime(req.file.mimetype, req.file.originalname)
   const batchFolder = safeSegment(batch.code)
   const wordFolder = `${safeSegment(word.code)}_${safeSegment(word.headword)}`
-  const speakerFolder = safeSegment(speaker.code)
+  const speakerFolder = `${safeSegment(speaker.code)}_${safeSegment(speaker.name)}`
   const fileName = `${wordFolder}__${speakerFolder}__${itemType}__v${String(takeNo).padStart(2, '0')}_${resolvedTakeType}__${clientId.slice(0, 8)}${ext}`
 
   const relDir = path.join(batchFolder, wordFolder, speakerFolder)

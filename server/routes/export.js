@@ -105,7 +105,7 @@ router.get('/bundle', requireAdmin, (req, res) => {
         const ext = path.extname(row.audio_rel_path) || '.wav'
         const bDir = safeSegment(row.batch_code)
         const wDir = `${safeSegment(row.word_code)}_${safeSegment(row.word_headword)}`
-        const sDir = safeSegment(row.speaker_code)
+        const sDir = `${safeSegment(row.speaker_code)}_${safeSegment(row.speaker_name)}`
         const itemType = row.item_type === 'sentence' ? 'sentence' : 'word'
         const fileName = `${wDir}__${sDir}__${itemType}__v${String(row.take_no).padStart(2, '0')}_${row.take_type}${ext}`
         zipAudioPath = `audio/${bDir}/${wDir}/${sDir}/${fileName}`
