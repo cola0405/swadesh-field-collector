@@ -124,7 +124,104 @@ const MIGRATIONS = [
         SET value = '方言 Swadesh 200 词方言语料采集'
         WHERE key = 'project_title' AND value = '方言 Swadesh 200 词田野采集';
         UPDATE batches SET name = REPLACE(name, '田野', '方言语料采集') WHERE name LIKE '%田野%';
+      `      )
+    }
+  },
+  {
+    version: 3,
+    up(database) {
+      // 多词表：一个项目可拆分多个自定义词表（如把 200 词拆成 4 组，每组 50 词）
+      database.exec(`
+        CREATE TABLE IF NOT EXISTS word_lists (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          code TEXT NOT NULL UNIQUE,
+          name TEXT NOT NULL,
+          description TEXT DEFAULT '',
+          sort_order INTEGER NOT NULL DEFAULT 0,
+          is_active INTEGER NOT NULL DEFAULT 1,
+          created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+        );
       `)
+      const info = database
+        .prepare(
+          `INSERT INTO word_lists (code, name, description, sort_order, is_active)
+           VALUES ('DEFAULT', '默认词表', '系统初始词表', 0, 1)`
+        )
+        .run()
+      const defaultListId = Number(info.lastInsertRowid)
+
+      database.exec(`
+        ALTER TABLE batches ADD COLUMN word_list_id INTEGER REFERENCES word_lists(id);
+        ALTER TABLE speakers ADD COLUMN word_list_id INTEGER REFERENCES word_lists(id);
+      `)
+      database.prepare('UPDATE batches SET word_list_id = ? WHERE word_list_id IS NULL').run(defaultListId)
+
+      // 重建 words 表：词目编号改为「词表内唯一」，原词目全部归入默认词表
+      database.exec(`
+        CREATE TABLE words_new (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          list_id INTEGER NOT NULL REFERENCES word_lists(id) ON DELETE CASCADE,
+          code TEXT NOT NULL,
+          headword TEXT NOT NULL,
+          category TEXT DEFAULT '通用',
+          hint TEXT DEFAULT '',
+          example_sentence TEXT DEFAULT '',
+          sort_order INTEGER NOT NULL DEFAULT 0,
+          is_active INTEGER NOT NULL DEFAULT 1,
+          created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+          UNIQUE(list_id, code)
+        );
+      `)
+      database
+        .prepare(
+          `INSERT INTO words_new (id, list_id, code, headword, category, hint, example_sentence, sort_order, is_active, created_at)
+           SELECT id, ?, code, headword, category, hint, example_sentence, sort_order, is_active, created_at FROM words`
+        )
+        .run(defaultListId)
+      database.exec(`
+        DROP TABLE words;
+        ALTER TABLE words_new RENAME TO words;
+        CREATE INDEX IF NOT EXISTS idx_words_list
+          ON words(list_id, sort_order);
+      `)
+    }
+  },
+  {
+    version: 4,
+    up(database) {
+      // 采访题库极简为「纯问题录入」
+      database.exec(`
+        CREATE TABLE IF NOT EXISTS interview_questions (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          content TEXT NOT NULL,
+          sort_order INTEGER NOT NULL DEFAULT 0,
+          is_active INTEGER NOT NULL DEFAULT 1,
+          created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+        );
+        ALTER TABLE interview_notes ADD COLUMN question_id INTEGER REFERENCES interview_questions(id) ON DELETE SET NULL;
+      `)
+
+      // 把旧题库里的核心问题迁移为纯问题列表
+      const topics = database
+        .prepare('SELECT title, prompts_json FROM interview_topics WHERE is_active = 1 ORDER BY sort_order ASC, id ASC')
+        .all()
+      const insertQ = database.prepare(
+        'INSERT INTO interview_questions (content, sort_order, is_active) VALUES (?, ?, 1)'
+      )
+      let order = 0
+      for (const t of topics) {
+        let prompts = []
+        try {
+          const parsed = JSON.parse(t.prompts_json || '[]')
+          if (Array.isArray(parsed)) prompts = parsed.map(String).map((s) => s.trim()).filter(Boolean)
+        } catch {
+          prompts = []
+        }
+        if (!prompts.length && t.title) prompts = [String(t.title).trim()]
+        for (const q of prompts) {
+          insertQ.run(q, ++order)
+        }
+      }
     }
   }
 ]
@@ -140,6 +237,8 @@ export function runMigrations() {
   const appliedRows = db.prepare('SELECT version FROM schema_migrations').all()
   const applied = new Set(appliedRows.map((r) => r.version))
 
+  // 迁移期间关闭外键检查（words 表重建等需要），完成后恢复
+  db.exec('PRAGMA foreign_keys = OFF;')
   for (const m of MIGRATIONS) {
     if (!applied.has(m.version)) {
       db.exec('BEGIN')
@@ -149,10 +248,12 @@ export function runMigrations() {
         db.exec('COMMIT')
       } catch (err) {
         db.exec('ROLLBACK')
+        db.exec('PRAGMA foreign_keys = ON;')
         throw err
       }
     }
   }
+  db.exec('PRAGMA foreign_keys = ON;')
 
   // Ensure default settings exist
   const defaultSettings = {

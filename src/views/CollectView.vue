@@ -50,6 +50,11 @@
           </select>
         </div>
 
+        <p v-if="selectedBatchId || selectedSpeakerId" class="setup-hint">
+          本次使用词表：<strong>{{ effectiveListName }}</strong>
+          <span v-if="effectiveMilestone"> · 每完成 {{ effectiveMilestone }} 条弹出致谢提示</span>
+        </p>
+
         <button
           type="button"
           class="btn btn-primary setup-cta"
@@ -70,6 +75,8 @@
           <span class="mono muted">{{ currentSpeaker?.code }}</span>
           <span class="sep">·</span>
           <span class="muted">{{ currentBatch?.name }}</span>
+          <span class="sep">·</span>
+          <span class="badge">{{ wordListName || '默认词表' }}</span>
         </div>
         <div class="session-actions">
           <button type="button" class="btn btn-ghost btn-sm" :disabled="isRecording || saving" @click="changeSpeaker">
@@ -86,6 +93,7 @@
         <div class="progress-meta">
           <span>第 {{ currentIndex + 1 }} / {{ words.length }} 词</span>
           <span>词汇 <strong>{{ wordRecordedCount }}</strong>/{{ words.length }} · 例句 <strong>{{ sentenceRecordedCount }}</strong>/{{ totalSentenceCount }}</span>
+          <span>每 {{ milestoneInterval }} 条致谢</span>
         </div>
         <div class="progress-track">
           <div class="progress-fill" :style="{ width: progressPercent + '%' }"></div>
@@ -334,6 +342,7 @@ const batches = ref([])
 const speakers = ref([])
 const skipReasons = ref(['不会说', '无对应说法', '发音不确定', '其他'])
 const milestoneInterval = ref(30)
+const wordListName = ref('')
 const bootError = ref('')
 
 // Pre-binding state
@@ -398,6 +407,19 @@ const filteredSpeakers = computed(() => {
 const currentBatch = computed(() => batches.value.find((b) => b.id === selectedBatchId.value) || null)
 const currentSpeaker = computed(() => speakers.value.find((s) => s.id === selectedSpeakerId.value) || null)
 const currentWord = computed(() => words.value[currentIndex.value] || null)
+
+const effectiveListName = computed(() => {
+  if (!selectedBatchId.value && !selectedSpeakerId.value) return ''
+  return (
+    currentSpeaker.value?.word_list_name ||
+    currentBatch.value?.word_list_name ||
+    '默认词表'
+  )
+})
+const effectiveMilestone = computed(() => {
+  if (!selectedBatchId.value && !selectedSpeakerId.value) return 0
+  return Math.max(5, Number(currentBatch.value?.milestone_interval) || Number(milestoneInterval.value) || 30)
+})
 
 const totalSentenceCount = computed(() => words.value.filter((w) => w.has_sentence).length)
 const wordRecordedCount = computed(() => words.value.filter((w) => w.word?.status === 'recorded').length)
@@ -589,9 +611,15 @@ async function loadWords(jumpToFirstPending = true) {
       `/api/collect/words?batchId=${selectedBatchId.value}&speakerId=${selectedSpeakerId.value}`
     )
     words.value = data.items || []
-    const batch = currentBatch.value
-    if (batch?.milestone_interval) {
-      milestoneInterval.value = batch.milestone_interval
+    if (data.wordList?.name) {
+      wordListName.value = data.wordList.name
+    } else {
+      wordListName.value = currentSpeaker.value?.word_list_name || currentBatch.value?.word_list_name || '默认词表'
+    }
+    if (data.milestoneInterval) {
+      milestoneInterval.value = Math.max(5, Number(data.milestoneInterval) || 30)
+    } else if (currentBatch.value?.milestone_interval) {
+      milestoneInterval.value = Math.max(5, Number(currentBatch.value.milestone_interval) || 30)
     }
     if (jumpToFirstPending) {
       const idx = pickFirstPendingIndex()
@@ -870,12 +898,14 @@ function checkMilestoneAndAdvance() {
     return
   }
 
-  if (sessionRecordedDelta.value > 0 && sessionRecordedDelta.value % interval === 0) {
+  // 按「当前词表已收录总条数」触发，断点续采/刷新页面后同样能准确命中里程碑
+  const doneTotal = wordRecordedCount.value + sentenceRecordedCount.value
+  if (doneTotal > 0 && doneTotal % interval === 0) {
     milestone.value = {
       visible: true,
-      eyebrow: `已完成 ${sessionRecordedDelta.value} 条`,
+      eyebrow: `已完成 ${doneTotal} 条`,
       title: '喝口水，歇一会儿吧',
-      message: `感谢${currentSpeaker.value?.name || '您'}一直耐心帮忙！这 ${sessionRecordedDelta.value} 条语料已经稳稳保存下来，为地方文化留存添了一笔宝贵记录。`,
+      message: `感谢${currentSpeaker.value?.name || '您'}一直耐心帮忙！这 ${doneTotal} 条语料已经稳稳保存下来，为地方文化留存添了一笔宝贵记录。`,
       primaryText: '继续收录'
     }
   }
@@ -1167,6 +1197,16 @@ onBeforeUnmount(() => {
 .big-select {
   min-height: 52px;
   font-size: 16px;
+}
+
+.setup-hint {
+  margin: -4px 0 8px;
+  font-size: 13px;
+  color: var(--muted);
+  line-height: 1.6;
+}
+.setup-hint strong {
+  color: var(--ink);
 }
 
 .setup-cta {

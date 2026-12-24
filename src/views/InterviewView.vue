@@ -3,80 +3,63 @@
     <header class="topbar">
       <div>
         <span class="badge badge-amber">纯提示端 · 无麦克风</span>
-        <h1 class="top-title">采访话题与追问提示</h1>
+        <h1 class="top-title">采访问题提示</h1>
       </div>
       <RoleBadge role="interview" />
     </header>
 
-    <main v-if="loading" class="center-tip">正在加载采访题库...</main>
+    <main v-if="loading" class="center-tip">正在加载采访问题...</main>
     <main v-else-if="error" class="center-tip error">{{ error }}</main>
 
     <main v-else class="layout">
-      <!-- Topic selector strip -->
-      <nav class="topic-tabs" aria-label="话题列表">
-        <button
-          v-for="(t, i) in topics"
-          :key="t.id"
-          type="button"
-          class="topic-pill"
-          :class="{ active: i === currentIndex }"
-          @click="currentIndex = i"
-        >
-          <span class="mono">{{ t.code }}</span>
-          <span>{{ t.title }}</span>
-        </button>
-      </nav>
-
-      <!-- Active prompt card -->
-      <section v-if="currentTopic" class="prompt-card card">
-        <div class="card-head">
-          <span class="badge badge-green">{{ currentTopic.stage_label || '常规' }}</span>
-          <span class="mono muted">{{ currentIndex + 1 }} / {{ topics.length }}</span>
-        </div>
-
-        <h2 class="topic-heading">{{ currentTopic.title }}</h2>
-
-        <div class="block">
-          <h3>核心提问</h3>
-          <ul class="prompt-list">
-            <li v-for="(q, idx) in currentTopic.prompts" :key="idx">
-              {{ q }}
-            </li>
-          </ul>
-        </div>
-
-        <div v-if="currentTopic.follow_ups?.length" class="block followups">
-          <h3>可顺势追问</h3>
-          <ul class="followup-list">
-            <li v-for="(f, idx) in currentTopic.follow_ups" :key="idx">
-              {{ f }}
-            </li>
-          </ul>
-        </div>
-
-        <div v-if="currentTopic.tips" class="tips-box">
-          <strong>采集提示：</strong>{{ currentTopic.tips }}
-        </div>
-
-        <div class="nav-row">
-          <button
-            type="button"
-            class="btn btn-secondary"
-            :disabled="currentIndex <= 0"
-            @click="currentIndex--"
-          >
-            ← 上一个话题
-          </button>
-          <button
-            type="button"
-            class="btn btn-primary"
-            :disabled="currentIndex >= topics.length - 1"
-            @click="currentIndex++"
-          >
-            下一个话题 →
-          </button>
-        </div>
+      <section v-if="!questions.length" class="card empty-card">
+        <p style="margin: 0; color: var(--muted)">管理后台尚未录入采访问题，请先在「采访题库」中添加问题。</p>
       </section>
+
+      <template v-else>
+        <!-- Question selector strip -->
+        <nav class="question-tabs" aria-label="问题列表">
+          <button
+            v-for="(q, i) in questions"
+            :key="q.id"
+            type="button"
+            class="q-pill"
+            :class="{ active: i === currentIndex }"
+            @click="currentIndex = i"
+          >
+            {{ i + 1 }}
+          </button>
+        </nav>
+
+        <!-- Active question card -->
+        <section v-if="currentQuestion" class="prompt-card card">
+          <div class="card-head">
+            <span class="badge badge-green">第 {{ currentIndex + 1 }} 题</span>
+            <span class="mono muted">{{ currentIndex + 1 }} / {{ questions.length }}</span>
+          </div>
+
+          <h2 class="question-text">{{ currentQuestion.content }}</h2>
+
+          <div class="nav-row">
+            <button
+              type="button"
+              class="btn btn-secondary"
+              :disabled="currentIndex <= 0"
+              @click="currentIndex--"
+            >
+              ← 上一题
+            </button>
+            <button
+              type="button"
+              class="btn btn-primary"
+              :disabled="currentIndex >= questions.length - 1"
+              @click="currentIndex++"
+            >
+              下一题 →
+            </button>
+          </div>
+        </section>
+      </template>
 
       <!-- Lightweight text-only field notes (no mic, no recording state) -->
       <section class="notes-card card">
@@ -127,7 +110,7 @@ import { getDeviceId } from '../lib/deviceLock.js'
 
 const loading = ref(true)
 const error = ref('')
-const topics = ref([])
+const questions = ref([])
 const batches = ref([])
 const speakers = ref([])
 const currentIndex = ref(0)
@@ -138,16 +121,17 @@ const noteText = ref('')
 const savingNote = ref(false)
 const noteSavedTip = ref('')
 
-const currentTopic = computed(() => topics.value[currentIndex.value] || null)
+const currentQuestion = computed(() => questions.value[currentIndex.value] || null)
 
 async function loadBootstrap() {
   loading.value = true
   error.value = ''
   try {
     const data = await apiFetch('/api/interview/bootstrap')
-    topics.value = data.topics || []
+    questions.value = data.questions || []
     batches.value = data.batches || []
     speakers.value = data.speakers || []
+    if (currentIndex.value >= questions.value.length) currentIndex.value = 0
   } catch (e) {
     error.value = e.message || '加载失败'
   } finally {
@@ -165,7 +149,7 @@ async function saveNote() {
       body: {
         batchId: selectedBatchId.value,
         speakerId: selectedSpeakerId.value,
-        topicId: currentTopic.value?.id || null,
+        questionId: currentQuestion.value?.id || null,
         content: noteText.value.trim(),
         deviceId: getDeviceId()
       }
@@ -213,7 +197,13 @@ onMounted(loadBootstrap)
   color: var(--danger);
 }
 
-.topic-tabs {
+.empty-card {
+  padding: 28px 22px;
+  margin-bottom: 18px;
+  text-align: center;
+}
+
+.question-tabs {
   display: flex;
   gap: 8px;
   overflow-x: auto;
@@ -221,21 +211,19 @@ onMounted(loadBootstrap)
   margin-bottom: 14px;
 }
 
-.topic-pill {
+.q-pill {
   flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 9px 14px;
+  min-width: 38px;
+  height: 38px;
   border-radius: 999px;
   border: 1.5px solid var(--line);
   background: var(--surface);
   font-size: 14px;
-  font-weight: 600;
+  font-weight: 700;
   color: var(--muted);
 }
 
-.topic-pill.active {
+.q-pill.active {
   background: var(--ink);
   color: #fff;
   border-color: var(--ink);
@@ -257,54 +245,12 @@ onMounted(loadBootstrap)
   font-size: 14px;
 }
 
-.topic-heading {
-  margin: 12px 0 18px;
-  font-size: 28px;
-  line-height: 1.25;
-}
-
-.block h3 {
-  margin: 0 0 10px;
-  font-size: 14px;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: var(--muted);
-}
-
-.prompt-list {
-  margin: 0 0 20px;
-  padding-left: 20px;
-  font-size: 20px;
-  line-height: 1.6;
-}
-.prompt-list li {
-  margin-bottom: 10px;
-}
-
-.followups {
-  background: var(--surface-alt);
-  padding: 14px 16px;
-  border-radius: var(--radius-sm);
-  margin-bottom: 16px;
-}
-
-.followup-list {
-  margin: 0;
-  padding-left: 18px;
-  font-size: 16px;
+.question-text {
+  margin: 18px 0 24px;
+  font-size: 26px;
+  line-height: 1.5;
+  font-weight: 700;
   color: var(--ink);
-}
-.followup-list li {
-  margin-bottom: 6px;
-}
-
-.tips-box {
-  font-size: 14px;
-  color: var(--amber);
-  background: var(--amber-soft);
-  padding: 10px 14px;
-  border-radius: var(--radius-sm);
-  margin-bottom: 20px;
 }
 
 .nav-row {

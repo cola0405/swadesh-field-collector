@@ -24,10 +24,24 @@ const upload = multer({
 
 router.get('/bootstrap', (_req, res) => {
   const batches = db
-    .prepare('SELECT id, code, name, location, dialect_label, milestone_interval FROM batches WHERE is_active = 1 ORDER BY id DESC')
+    .prepare(
+      `SELECT b.id, b.code, b.name, b.location, b.dialect_label, b.milestone_interval,
+              b.word_list_id, wl.name AS word_list_name
+       FROM batches b
+       LEFT JOIN word_lists wl ON wl.id = b.word_list_id
+       WHERE b.is_active = 1
+       ORDER BY b.id DESC`
+    )
     .all()
   const speakers = db
-    .prepare('SELECT id, code, name, gender, age_group, accent_note, batch_id FROM speakers WHERE is_active = 1 ORDER BY id ASC')
+    .prepare(
+      `SELECT s.id, s.code, s.name, s.gender, s.age_group, s.accent_note, s.batch_id,
+              s.word_list_id, wl.name AS word_list_name
+       FROM speakers s
+       LEFT JOIN word_lists wl ON wl.id = s.word_list_id
+       WHERE s.is_active = 1
+       ORDER BY s.id ASC`
+    )
     .all()
   const defaultMilestone = Number(getSetting('milestone_interval', '30')) || 30
   const projectTitle = getSetting('project_title', '方言 Swadesh 200 词方言语料采集')
@@ -64,9 +78,32 @@ router.get('/words', (req, res) => {
     return res.status(400).json({ error: '请先选定采集批次与录音人' })
   }
 
-  const words = db
-    .prepare('SELECT id, code, headword, category, hint, example_sentence, sort_order FROM words WHERE is_active = 1 ORDER BY sort_order ASC, id ASC')
-    .all()
+  const batch = db
+    .prepare('SELECT id, code, name, milestone_interval, word_list_id FROM batches WHERE id = ?')
+    .get(batchId)
+  const speaker = db
+    .prepare('SELECT id, code, name, word_list_id FROM speakers WHERE id = ?')
+    .get(speakerId)
+  if (!batch || !speaker) {
+    return res.status(404).json({ error: '批次或录音人不存在' })
+  }
+
+  // 生效词表：录音人单独指定优先，其次跟随批次；都没有则取默认词表
+  const defaultList = db.prepare('SELECT id FROM word_lists ORDER BY sort_order ASC, id ASC LIMIT 1').get()
+  const effectiveListId = speaker.word_list_id || batch.word_list_id || defaultList?.id || null
+  const wordList = effectiveListId
+    ? db.prepare('SELECT id, code, name FROM word_lists WHERE id = ?').get(effectiveListId)
+    : null
+
+  const words = (
+    effectiveListId
+      ? db
+          .prepare(
+            'SELECT id, code, headword, category, hint, example_sentence, sort_order FROM words WHERE is_active = 1 AND list_id = ? ORDER BY sort_order ASC, id ASC'
+          )
+          .all(effectiveListId)
+      : []
+  )
 
   const recs = db
     .prepare(
@@ -110,7 +147,12 @@ router.get('/words', (req, res) => {
     (i) => i.word.status !== 'pending' && (!i.has_sentence || i.sentence.status !== 'pending')
   )
 
+  const defaultMilestone = Number(getSetting('milestone_interval', '30')) || 30
+  const milestoneInterval = Math.max(5, Number(batch.milestone_interval) || defaultMilestone)
+
   res.json({
+    wordList,
+    milestoneInterval,
     items,
     stats: {
       total: items.length,
