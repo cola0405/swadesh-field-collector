@@ -47,11 +47,13 @@ router.get('/bundle', requireAdmin, (req, res) => {
       `SELECT r.*,
               b.code AS batch_code, b.name AS batch_name, b.location AS batch_location,
               s.code AS speaker_code, s.name AS speaker_name, s.age_group AS speaker_age_group,
-              w.code AS word_code, w.headword AS word_headword, w.category AS word_category
+              w.code AS word_code, w.headword AS word_headword, w.category AS word_category,
+              wl.name AS word_list_name
        FROM recordings r
        JOIN batches b ON b.id = r.batch_id
        JOIN speakers s ON s.id = r.speaker_id
        JOIN words w ON w.id = r.word_id
+       LEFT JOIN word_lists wl ON wl.id = w.list_id
        WHERE r.soft_deleted = 0 ${whereBatch}
        ORDER BY b.code ASC, w.sort_order ASC, w.code ASC, s.code ASC,
                 CASE WHEN r.item_type = 'word' THEN 0 ELSE 1 END ASC, r.take_no ASC`
@@ -62,6 +64,7 @@ router.get('/bundle', requireAdmin, (req, res) => {
   const headers = [
     '批次编号',
     '批次名称',
+    '词表',
     '词目编号',
     '词目',
     '收录类型',
@@ -102,7 +105,7 @@ router.get('/bundle', requireAdmin, (req, res) => {
         const ext = path.extname(row.audio_rel_path) || '.wav'
         const bDir = safeSegment(row.batch_code)
         const wDir = `${safeSegment(row.word_code)}_${safeSegment(row.word_headword)}`
-        const sDir = safeSegment(row.speaker_code)
+        const sDir = `${safeSegment(row.speaker_code)}_${safeSegment(row.speaker_name)}`
         const itemType = row.item_type === 'sentence' ? 'sentence' : 'word'
         const fileName = `${wDir}__${sDir}__${itemType}__v${String(row.take_no).padStart(2, '0')}_${row.take_type}${ext}`
         zipAudioPath = `audio/${bDir}/${wDir}/${sDir}/${fileName}`
@@ -113,6 +116,7 @@ router.get('/bundle', requireAdmin, (req, res) => {
     csvContent += toCsvLine([
       row.batch_code,
       row.batch_name,
+      row.word_list_name || '',
       row.word_code,
       row.word_headword,
       itemTypeLabel[row.item_type] || itemTypeLabel.word,
