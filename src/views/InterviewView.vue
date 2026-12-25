@@ -12,150 +12,252 @@
     <main v-else-if="error" class="center-tip error">{{ error }}</main>
 
     <main v-else class="layout">
-      <section v-if="!questions.length" class="card empty-card">
-        <p style="margin: 0; color: var(--muted)">管理后台尚未录入采访问题，请先在「采访题库」中添加问题。</p>
+      <!-- 全部问题一屏铺开，现场直接挑最顺的问题问，也可现场增删改 -->
+      <div class="list-head">
+        <span class="badge badge-green">共 {{ questions.length }} 题</span>
+        <span class="list-tip">点卡片设为「当前提问」，不用按顺序问</span>
+        <button
+          type="button"
+          class="btn btn-primary btn-sm add-btn"
+          :disabled="adding"
+          @click="openAdd"
+        >
+          ＋ 添加问题
+        </button>
+      </div>
+
+      <section v-if="!questions.length && !adding" class="card empty-card">
+        <p style="margin: 0 0 14px; color: var(--muted)">还没有采访问题，现场直接添加即可。</p>
+        <button type="button" class="btn btn-primary" @click="openAdd">＋ 添加第一个问题</button>
       </section>
 
-      <template v-else>
-        <!-- 全部问题一屏铺开，现场直接挑最顺的问题问 -->
-        <div class="list-head">
-          <span class="badge badge-green">共 {{ questions.length }} 题</span>
-          <span class="list-tip">点卡片设为「当前提问」，再点一次取消；不用按顺序问</span>
-        </div>
+      <ol v-if="questions.length || adding" class="question-list">
+        <!-- 新增问题表单 -->
+        <li v-if="adding" class="q-card editing">
+          <div class="edit-box">
+            <textarea
+              ref="addTextarea"
+              v-model="newContent"
+              class="textarea"
+              rows="3"
+              placeholder="输入新的采访问题..."
+              @keydown.ctrl.enter.prevent="submitAdd"
+              @keydown.meta.enter.prevent="submitAdd"
+              @keydown.esc.stop="cancelAdd"
+            ></textarea>
+            <div class="edit-actions">
+              <button
+                type="button"
+                class="btn btn-green btn-sm"
+                :disabled="!newContent.trim() || saving"
+                @click="submitAdd"
+              >
+                {{ saving ? '保存中...' : '保存' }}
+              </button>
+              <button type="button" class="btn btn-ghost btn-sm" :disabled="saving" @click="cancelAdd">
+                取消
+              </button>
+              <span class="edit-tip">Ctrl+Enter 保存</span>
+            </div>
+          </div>
+        </li>
 
-        <ol class="question-list">
-          <li v-for="(q, i) in questions" :key="q.id">
+        <li
+          v-for="(q, i) in questions"
+          :key="q.id"
+          class="q-card"
+          :class="{ active: activeQuestionId === q.id, editing: editingId === q.id }"
+        >
+          <!-- 编辑态 -->
+          <template v-if="editingId === q.id">
+            <div class="edit-row">
+              <span class="q-no">{{ i + 1 }}</span>
+              <div class="edit-box">
+                <textarea
+                  ref="editTextarea"
+                  v-model="editContent"
+                  class="textarea"
+                  rows="3"
+                  @keydown.ctrl.enter.prevent="submitEdit(q)"
+                  @keydown.meta.enter.prevent="submitEdit(q)"
+                  @keydown.esc.stop="cancelEdit"
+                ></textarea>
+                <div class="edit-actions">
+                  <button
+                    type="button"
+                    class="btn btn-green btn-sm"
+                    :disabled="!editContent.trim() || saving"
+                    @click="submitEdit(q)"
+                  >
+                    {{ saving ? '保存中...' : '保存' }}
+                  </button>
+                  <button type="button" class="btn btn-ghost btn-sm" :disabled="saving" @click="cancelEdit">
+                    取消
+                  </button>
+                  <span class="edit-tip">Ctrl+Enter 保存</span>
+                </div>
+              </div>
+            </div>
+          </template>
+
+          <!-- 展示态 -->
+          <template v-else>
             <button
               type="button"
-              class="q-card"
-              :class="{ active: activeQuestionId === q.id }"
+              class="q-select"
               :aria-pressed="activeQuestionId === q.id"
               @click="toggleActive(q)"
             >
               <span class="q-no" :class="{ active: activeQuestionId === q.id }">{{ i + 1 }}</span>
               <span class="q-main">
                 <span class="q-text">{{ q.content }}</span>
-                <span v-if="activeQuestionId === q.id || notesByQuestion[q.id]" class="q-foot">
-                  <span v-if="activeQuestionId === q.id" class="q-flag q-flag-current">当前提问</span>
-                  <span v-if="notesByQuestion[q.id]" class="q-flag q-flag-note">
-                    已记 {{ notesByQuestion[q.id] }} 条笔记
-                  </span>
+                <span v-if="activeQuestionId === q.id" class="q-foot">
+                  <span class="q-flag q-flag-current">当前提问</span>
                 </span>
               </span>
             </button>
-          </li>
-        </ol>
-      </template>
 
-      <!-- Lightweight text-only field notes (no mic, no recording state) -->
-      <section class="notes-card card">
-        <div class="notes-head">
-          <h3>文字笔记（可选，供后台导出摘要）</h3>
-          <span v-if="noteSavedTip" class="badge badge-green">{{ noteSavedTip }}</span>
-        </div>
-
-        <p class="notes-linked">
-          <template v-if="activeQuestion">
-            将关联到当前提问：<strong>第 {{ activeQuestionNo }} 题</strong>
+            <div class="q-actions">
+              <template v-if="pendingDeleteId === q.id">
+                <button
+                  type="button"
+                  class="q-act q-act-danger"
+                  :disabled="saving"
+                  @click="confirmDelete(q)"
+                >
+                  {{ saving ? '删除中...' : '确认删除' }}
+                </button>
+                <button type="button" class="q-act" :disabled="saving" @click="pendingDeleteId = null">
+                  取消
+                </button>
+              </template>
+              <template v-else>
+                <button type="button" class="q-act" @click="startEdit(q)">编辑</button>
+                <button type="button" class="q-act q-act-danger" @click="askDelete(q)">删除</button>
+              </template>
+            </div>
           </template>
-          <template v-else>未选择当前提问（可在上方点选一题，笔记会关联到该题）</template>
-        </p>
-
-        <div class="notes-meta">
-          <select v-model="selectedBatchId" class="select">
-            <option :value="null">关联批次（可选）</option>
-            <option v-for="b in batches" :key="b.id" :value="b.id">{{ b.name }}</option>
-          </select>
-          <select v-model="selectedSpeakerId" class="select">
-            <option :value="null">关联受访人（可选）</option>
-            <option v-for="s in filteredSpeakers" :key="s.id" :value="s.id">{{ s.name }} ({{ s.code }})</option>
-          </select>
-        </div>
-
-        <textarea
-          v-model="noteText"
-          class="textarea"
-          rows="3"
-          placeholder="记录受访人提到的文化背景、谚语或新老派用法差异..."
-        ></textarea>
-
-        <div style="display: flex; justify-content: flex-end; margin-top: 10px">
-          <button
-            type="button"
-            class="btn btn-green btn-sm"
-            :disabled="!noteText.trim() || savingNote"
-            @click="saveNote"
-          >
-            {{ savingNote ? '保存中...' : '保存文字笔记' }}
-          </button>
-        </div>
-      </section>
+        </li>
+      </ol>
     </main>
   </div>
 </template>
 
 <script setup>
 // Deliberately NO microphone, NO MediaRecorder, NO Web Audio API imported here.
-import { ref, computed, watch, onMounted } from 'vue'
+import { ref, nextTick, onMounted } from 'vue'
 import RoleBadge from '../components/RoleBadge.vue'
 import { apiFetch } from '../lib/api.js'
-import { getDeviceId } from '../lib/deviceLock.js'
 
 const loading = ref(true)
 const error = ref('')
 const questions = ref([])
-const batches = ref([])
-const speakers = ref([])
 const activeQuestionId = ref(null)
-const notesByQuestion = ref({})
 
-const selectedBatchId = ref(null)
-const selectedSpeakerId = ref(null)
-const noteText = ref('')
-const savingNote = ref(false)
-const noteSavedTip = ref('')
+// 新增
+const adding = ref(false)
+const newContent = ref('')
+const addTextarea = ref(null)
 
-const activeQuestion = computed(
-  () => questions.value.find((q) => q.id === activeQuestionId.value) || null
-)
-const activeQuestionNo = computed(() =>
-  questions.value.findIndex((q) => q.id === activeQuestionId.value) + 1
-)
-const filteredSpeakers = computed(() => {
-  if (!selectedBatchId.value) return speakers.value
-  return speakers.value.filter((s) => s.batch_id === selectedBatchId.value)
-})
+// 编辑
+const editingId = ref(null)
+const editContent = ref('')
+const editTextarea = ref(null)
 
-watch(selectedBatchId, () => {
-  if (!selectedSpeakerId.value) return
-  const spk = speakers.value.find((s) => s.id === selectedSpeakerId.value)
-  if (!spk || (selectedBatchId.value && spk.batch_id !== selectedBatchId.value)) {
-    selectedSpeakerId.value = null
-  }
-})
+// 删除（二次确认）
+const pendingDeleteId = ref(null)
 
-watch([selectedBatchId, selectedSpeakerId], () => {
-  refreshNoteCounts()
-})
+const saving = ref(false)
 
 function toggleActive(q) {
+  pendingDeleteId.value = null
   activeQuestionId.value = activeQuestionId.value === q.id ? null : q.id
 }
 
-async function refreshNoteCounts() {
+function focusRef(refVal) {
+  const el = Array.isArray(refVal) ? refVal[0] : refVal
+  el?.focus?.()
+}
+
+function openAdd() {
+  editingId.value = null
+  pendingDeleteId.value = null
+  adding.value = true
+  newContent.value = ''
+  nextTick(() => focusRef(addTextarea.value))
+}
+
+function cancelAdd() {
+  adding.value = false
+  newContent.value = ''
+}
+
+async function submitAdd() {
+  const content = newContent.value.trim()
+  if (!content || saving.value) return
+  saving.value = true
   try {
-    const qs = new URLSearchParams()
-    if (selectedBatchId.value) qs.set('batchId', selectedBatchId.value)
-    if (selectedSpeakerId.value) qs.set('speakerId', selectedSpeakerId.value)
-    const query = qs.toString()
-    const data = await apiFetch(`/api/interview/notes${query ? `?${query}` : ''}`)
-    const map = {}
-    for (const n of data.notes || []) {
-      if (n.question_id) map[n.question_id] = (map[n.question_id] || 0) + 1
-    }
-    notesByQuestion.value = map
-  } catch {
-    // 笔记计数只做现场提示，失败不影响主流程
+    const data = await apiFetch('/api/interview/questions', {
+      method: 'POST',
+      body: { content }
+    })
+    if (data.question) questions.value.push(data.question)
+    cancelAdd()
+  } catch (e) {
+    alert(e.message || '添加失败')
+  } finally {
+    saving.value = false
+  }
+}
+
+function startEdit(q) {
+  adding.value = false
+  pendingDeleteId.value = null
+  editingId.value = q.id
+  editContent.value = q.content
+  nextTick(() => focusRef(editTextarea.value))
+}
+
+function cancelEdit() {
+  editingId.value = null
+  editContent.value = ''
+}
+
+async function submitEdit(q) {
+  const content = editContent.value.trim()
+  if (!content || saving.value) return
+  saving.value = true
+  try {
+    await apiFetch(`/api/interview/questions/${q.id}`, {
+      method: 'PUT',
+      body: { content }
+    })
+    q.content = content
+    cancelEdit()
+  } catch (e) {
+    alert(e.message || '保存失败')
+  } finally {
+    saving.value = false
+  }
+}
+
+function askDelete(q) {
+  editingId.value = null
+  pendingDeleteId.value = q.id
+}
+
+async function confirmDelete(q) {
+  if (saving.value) return
+  saving.value = true
+  try {
+    await apiFetch(`/api/interview/questions/${q.id}`, { method: 'DELETE' })
+    questions.value = questions.value.filter((item) => item.id !== q.id)
+    if (activeQuestionId.value === q.id) activeQuestionId.value = null
+    pendingDeleteId.value = null
+  } catch (e) {
+    alert(e.message || '删除失败')
+  } finally {
+    saving.value = false
   }
 }
 
@@ -165,8 +267,6 @@ async function loadBootstrap() {
   try {
     const data = await apiFetch('/api/interview/bootstrap')
     questions.value = data.questions || []
-    batches.value = data.batches || []
-    speakers.value = data.speakers || []
     if (
       activeQuestionId.value &&
       !questions.value.some((q) => q.id === activeQuestionId.value)
@@ -180,42 +280,7 @@ async function loadBootstrap() {
   }
 }
 
-async function saveNote() {
-  if (!noteText.value.trim()) return
-  savingNote.value = true
-  noteSavedTip.value = ''
-  const linkedQuestionId = activeQuestion.value?.id || null
-  try {
-    await apiFetch('/api/interview/notes', {
-      method: 'POST',
-      body: {
-        batchId: selectedBatchId.value,
-        speakerId: selectedSpeakerId.value,
-        questionId: linkedQuestionId,
-        content: noteText.value.trim(),
-        deviceId: getDeviceId()
-      }
-    })
-    if (linkedQuestionId) {
-      notesByQuestion.value = {
-        ...notesByQuestion.value,
-        [linkedQuestionId]: (notesByQuestion.value[linkedQuestionId] || 0) + 1
-      }
-    }
-    noteText.value = ''
-    noteSavedTip.value = '已保存'
-    setTimeout(() => { noteSavedTip.value = '' }, 2500)
-  } catch (e) {
-    alert(e.message || '保存失败')
-  } finally {
-    savingNote.value = false
-  }
-}
-
-onMounted(async () => {
-  await loadBootstrap()
-  if (!error.value) refreshNoteCounts()
-})
+onMounted(loadBootstrap)
 </script>
 
 <style scoped>
@@ -267,9 +332,14 @@ onMounted(async () => {
   color: var(--muted);
 }
 
+.add-btn {
+  margin-left: auto;
+  flex: 0 0 auto;
+}
+
 .question-list {
   list-style: none;
-  margin: 0 0 18px;
+  margin: 0;
   padding: 0;
   display: flex;
   flex-direction: column;
@@ -277,15 +347,9 @@ onMounted(async () => {
 }
 
 .q-card {
-  width: 100%;
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  padding: 14px 14px;
   border-radius: var(--radius);
   border: 1.5px solid var(--line);
   background: var(--surface);
-  text-align: left;
   transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
 }
 
@@ -293,6 +357,20 @@ onMounted(async () => {
   border-color: var(--green);
   background: var(--green-soft);
   box-shadow: 0 4px 14px rgba(45, 106, 79, 0.12);
+}
+
+.q-card.editing {
+  border-color: var(--accent);
+  padding: 12px;
+}
+
+.q-select {
+  width: 100%;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px 14px 10px;
+  text-align: left;
 }
 
 .q-no {
@@ -352,46 +430,65 @@ onMounted(async () => {
   color: #fff;
 }
 
-.q-flag-note {
-  background: var(--amber-soft);
-  color: var(--amber);
-}
-
-.notes-card {
-  padding: 18px 20px;
-}
-
-.notes-head {
+.q-actions {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 8px;
-}
-.notes-head h3 {
-  margin: 0;
-  font-size: 15px;
+  justify-content: flex-end;
+  gap: 6px;
+  padding: 0 10px 10px;
 }
 
-.notes-linked {
-  margin: 0 0 12px;
+.q-act {
+  padding: 4px 10px;
+  border-radius: 8px;
   font-size: 13px;
+  font-weight: 600;
   color: var(--muted);
+  background: transparent;
+  transition: background 0.15s ease, color 0.15s ease;
 }
-.notes-linked strong {
+
+.q-act:hover:not(:disabled) {
+  background: var(--surface-alt);
   color: var(--ink);
 }
 
-.notes-meta {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
+.q-act-danger {
+  color: var(--danger);
+}
+
+.q-act-danger:hover:not(:disabled) {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.edit-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.edit-box {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
   gap: 10px;
-  margin-bottom: 10px;
+}
+
+.edit-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.edit-tip {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--muted);
 }
 
 @media (max-width: 560px) {
-  .notes-meta {
-    grid-template-columns: 1fr;
-  }
   .q-text {
     font-size: 17px;
   }

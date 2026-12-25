@@ -24,6 +24,43 @@ router.get('/bootstrap', (_req, res) => {
   res.json({ questions, batches, speakers })
 })
 
+// ---------- 采访问题现场维护（采访端可直接添加 / 编辑 / 删除） ----------
+router.post('/questions', (req, res) => {
+  const content = String(req.body?.content || '').trim().slice(0, 1000)
+  if (!content) return res.status(400).json({ error: '问题内容不能为空' })
+
+  const maxRow = db.prepare('SELECT COALESCE(MAX(sort_order), 0) AS max_order FROM interview_questions').get()
+  const order = (Number(maxRow?.max_order) || 0) + 1
+  const info = db
+    .prepare('INSERT INTO interview_questions (content, sort_order, is_active) VALUES (?, ?, 1)')
+    .run(content, order)
+  const question = db
+    .prepare('SELECT id, content, sort_order FROM interview_questions WHERE id = ?')
+    .get(Number(info.lastInsertRowid))
+  res.json({ ok: true, question })
+})
+
+router.put('/questions/:id', (req, res) => {
+  const id = Number(req.params.id)
+  const existing = db.prepare('SELECT * FROM interview_questions WHERE id = ?').get(id)
+  if (!existing) return res.status(404).json({ error: '问题不存在' })
+
+  const content = String(req.body?.content || '').trim().slice(0, 1000)
+  if (!content) return res.status(400).json({ error: '问题内容不能为空' })
+
+  db.prepare('UPDATE interview_questions SET content = ? WHERE id = ?').run(content, id)
+  res.json({ ok: true, question: { id, content, sort_order: existing.sort_order } })
+})
+
+router.delete('/questions/:id', (req, res) => {
+  const id = Number(req.params.id)
+  const existing = db.prepare('SELECT id FROM interview_questions WHERE id = ?').get(id)
+  if (!existing) return res.status(404).json({ error: '问题不存在' })
+
+  db.prepare('DELETE FROM interview_questions WHERE id = ?').run(id)
+  res.json({ ok: true })
+})
+
 router.get('/notes', (req, res) => {
   const batchId = req.query.batchId ? Number(req.query.batchId) : null
   const speakerId = req.query.speakerId ? Number(req.query.speakerId) : null
