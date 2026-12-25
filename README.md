@@ -20,7 +20,7 @@ swadesh-field-collector/
 │   ├── seed.js                  # 初始化示例批次、发音人、45 词示例词表与 4 组采访话题
 │   ├── routes/
 │   │   ├── collect.js           # 采集端 API（词表队列、词汇/例句幂等音频上传、跳过记录、对账）
-│   │   ├── interview.js         # 提示端 API（只读话题/追问 + 可选纯文字笔记）
+│   │   ├── interview.js         # 提示端 API（问题列表读取、现场添加/编辑/删除问题；笔记接口保留）
 │   │   ├── admin.js             # 管理后台 API（口令鉴权、漏词总览、质检软删/恢复、词表/题库）
 │   │   └── export.js            # 服务端流式 ZIP 导出（音频目录 + manifest.csv + 可选笔记摘要）
 │   └── utils/

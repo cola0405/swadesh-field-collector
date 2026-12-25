@@ -736,7 +736,7 @@
       <section v-if="activeTab === 'interview'" class="two-col">
         <div class="card section-card">
           <h3>采访问题（{{ questions.length }}）</h3>
-          <p class="muted small" style="margin: 0 0 10px">只录入问题即可，每行一个问题；采访提示端（/interview）按顺序逐条展示。</p>
+          <p class="muted small" style="margin: 0 0 10px">只录入问题即可，每行一个问题；采访提示端（/interview）直接展示全部问题，也可在采访端现场增删改。</p>
           <form class="inline-form" @submit.prevent="createQuestions">
             <textarea
               v-model="newQuestionsText"
@@ -775,7 +775,7 @@
 
         <div class="card section-card">
           <h3>已收集采访笔记（{{ notes.length }}）</h3>
-          <p v-if="!notes.length" class="muted">暂无采访笔记，可在采访提示端（/interview）记录。</p>
+          <p v-if="!notes.length" class="muted">暂无采访笔记</p>
           <ul v-else class="simple-list">
             <li v-for="n in notes" :key="n.id" style="align-items: flex-start">
               <div>

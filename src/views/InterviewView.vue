@@ -12,166 +12,271 @@
     <main v-else-if="error" class="center-tip error">{{ error }}</main>
 
     <main v-else class="layout">
-      <section v-if="!questions.length" class="card empty-card">
-        <p style="margin: 0; color: var(--muted)">管理后台尚未录入采访问题，请先在「采访题库」中添加问题。</p>
+      <!-- 全部问题一屏铺开，现场直接挑最顺的问题问，也可现场增删改 -->
+      <div class="list-head">
+        <span class="badge badge-green">共 {{ questions.length }} 题</span>
+        <span class="list-tip">点卡片设为「当前提问」，不用按顺序问</span>
+        <button
+          type="button"
+          class="btn btn-primary btn-sm add-btn"
+          :disabled="adding"
+          @click="openAdd"
+        >
+          ＋ 添加问题
+        </button>
+      </div>
+
+      <section v-if="!questions.length && !adding" class="card empty-card">
+        <p style="margin: 0 0 14px; color: var(--muted)">还没有采访问题，现场直接添加即可。</p>
+        <button type="button" class="btn btn-primary" @click="openAdd">＋ 添加第一个问题</button>
       </section>
 
-      <template v-else>
-        <!-- Question selector strip -->
-        <nav class="question-tabs" aria-label="问题列表">
-          <button
-            v-for="(q, i) in questions"
-            :key="q.id"
-            type="button"
-            class="q-pill"
-            :class="{ active: i === currentIndex }"
-            @click="currentIndex = i"
-          >
-            {{ i + 1 }}
-          </button>
-        </nav>
-
-        <!-- Active question card -->
-        <section v-if="currentQuestion" class="prompt-card card">
-          <div class="card-head">
-            <span class="badge badge-green">第 {{ currentIndex + 1 }} 题</span>
-            <span class="mono muted">{{ currentIndex + 1 }} / {{ questions.length }}</span>
+      <ol v-if="questions.length || adding" class="question-list">
+        <!-- 新增问题表单 -->
+        <li v-if="adding" class="q-card editing">
+          <div class="edit-box">
+            <textarea
+              ref="addTextarea"
+              v-model="newContent"
+              class="textarea"
+              rows="3"
+              placeholder="输入新的采访问题..."
+              @keydown.ctrl.enter.prevent="submitAdd"
+              @keydown.meta.enter.prevent="submitAdd"
+              @keydown.esc.stop="cancelAdd"
+            ></textarea>
+            <div class="edit-actions">
+              <button
+                type="button"
+                class="btn btn-green btn-sm"
+                :disabled="!newContent.trim() || saving"
+                @click="submitAdd"
+              >
+                {{ saving ? '保存中...' : '保存' }}
+              </button>
+              <button type="button" class="btn btn-ghost btn-sm" :disabled="saving" @click="cancelAdd">
+                取消
+              </button>
+              <span class="edit-tip">Ctrl+Enter 保存</span>
+            </div>
           </div>
+        </li>
 
-          <h2 class="question-text">{{ currentQuestion.content }}</h2>
+        <li
+          v-for="(q, i) in questions"
+          :key="q.id"
+          class="q-card"
+          :class="{ active: activeQuestionId === q.id, editing: editingId === q.id }"
+        >
+          <!-- 编辑态 -->
+          <template v-if="editingId === q.id">
+            <div class="edit-row">
+              <span class="q-no">{{ i + 1 }}</span>
+              <div class="edit-box">
+                <textarea
+                  ref="editTextarea"
+                  v-model="editContent"
+                  class="textarea"
+                  rows="3"
+                  @keydown.ctrl.enter.prevent="submitEdit(q)"
+                  @keydown.meta.enter.prevent="submitEdit(q)"
+                  @keydown.esc.stop="cancelEdit"
+                ></textarea>
+                <div class="edit-actions">
+                  <button
+                    type="button"
+                    class="btn btn-green btn-sm"
+                    :disabled="!editContent.trim() || saving"
+                    @click="submitEdit(q)"
+                  >
+                    {{ saving ? '保存中...' : '保存' }}
+                  </button>
+                  <button type="button" class="btn btn-ghost btn-sm" :disabled="saving" @click="cancelEdit">
+                    取消
+                  </button>
+                  <span class="edit-tip">Ctrl+Enter 保存</span>
+                </div>
+              </div>
+            </div>
+          </template>
 
-          <div class="nav-row">
+          <!-- 展示态 -->
+          <template v-else>
             <button
               type="button"
-              class="btn btn-secondary"
-              :disabled="currentIndex <= 0"
-              @click="currentIndex--"
+              class="q-select"
+              :aria-pressed="activeQuestionId === q.id"
+              @click="toggleActive(q)"
             >
-              ← 上一题
+              <span class="q-no" :class="{ active: activeQuestionId === q.id }">{{ i + 1 }}</span>
+              <span class="q-main">
+                <span class="q-text">{{ q.content }}</span>
+                <span v-if="activeQuestionId === q.id" class="q-foot">
+                  <span class="q-flag q-flag-current">当前提问</span>
+                </span>
+              </span>
             </button>
-            <button
-              type="button"
-              class="btn btn-primary"
-              :disabled="currentIndex >= questions.length - 1"
-              @click="currentIndex++"
-            >
-              下一题 →
-            </button>
-          </div>
-        </section>
-      </template>
 
-      <!-- Lightweight text-only field notes (no mic, no recording state) -->
-      <section class="notes-card card">
-        <div class="notes-head">
-          <h3>文字笔记（可选，供后台导出摘要）</h3>
-          <span v-if="noteSavedTip" class="badge badge-green">{{ noteSavedTip }}</span>
-        </div>
-
-        <div class="notes-meta">
-          <select v-model="selectedBatchId" class="select">
-            <option :value="null">关联批次（可选）</option>
-            <option v-for="b in batches" :key="b.id" :value="b.id">{{ b.name }}</option>
-          </select>
-          <select v-model="selectedSpeakerId" class="select">
-            <option :value="null">关联受访人（可选）</option>
-            <option v-for="s in filteredSpeakers" :key="s.id" :value="s.id">{{ s.name }} ({{ s.code }})</option>
-          </select>
-        </div>
-
-        <textarea
-          v-model="noteText"
-          class="textarea"
-          rows="3"
-          placeholder="记录受访人提到的文化背景、谚语或新老派用法差异..."
-        ></textarea>
-
-        <div style="display: flex; justify-content: flex-end; margin-top: 10px">
-          <button
-            type="button"
-            class="btn btn-green btn-sm"
-            :disabled="!noteText.trim() || savingNote"
-            @click="saveNote"
-          >
-            {{ savingNote ? '保存中...' : '保存文字笔记' }}
-          </button>
-        </div>
-      </section>
+            <div class="q-actions">
+              <template v-if="pendingDeleteId === q.id">
+                <button
+                  type="button"
+                  class="q-act q-act-danger"
+                  :disabled="saving"
+                  @click="confirmDelete(q)"
+                >
+                  {{ saving ? '删除中...' : '确认删除' }}
+                </button>
+                <button type="button" class="q-act" :disabled="saving" @click="pendingDeleteId = null">
+                  取消
+                </button>
+              </template>
+              <template v-else>
+                <button type="button" class="q-act" @click="startEdit(q)">编辑</button>
+                <button type="button" class="q-act q-act-danger" @click="askDelete(q)">删除</button>
+              </template>
+            </div>
+          </template>
+        </li>
+      </ol>
     </main>
   </div>
 </template>
 
 <script setup>
 // Deliberately NO microphone, NO MediaRecorder, NO Web Audio API imported here.
-import { ref, computed, watch, onMounted } from 'vue'
+import { ref, nextTick, onMounted } from 'vue'
 import RoleBadge from '../components/RoleBadge.vue'
 import { apiFetch } from '../lib/api.js'
-import { getDeviceId } from '../lib/deviceLock.js'
 
 const loading = ref(true)
 const error = ref('')
 const questions = ref([])
-const batches = ref([])
-const speakers = ref([])
-const currentIndex = ref(0)
+const activeQuestionId = ref(null)
 
-const selectedBatchId = ref(null)
-const selectedSpeakerId = ref(null)
-const noteText = ref('')
-const savingNote = ref(false)
-const noteSavedTip = ref('')
+// 新增
+const adding = ref(false)
+const newContent = ref('')
+const addTextarea = ref(null)
 
-const currentQuestion = computed(() => questions.value[currentIndex.value] || null)
-const filteredSpeakers = computed(() => {
-  if (!selectedBatchId.value) return speakers.value
-  return speakers.value.filter((s) => s.batch_id === selectedBatchId.value)
-})
+// 编辑
+const editingId = ref(null)
+const editContent = ref('')
+const editTextarea = ref(null)
 
-watch(selectedBatchId, () => {
-  if (!selectedSpeakerId.value) return
-  const spk = speakers.value.find((s) => s.id === selectedSpeakerId.value)
-  if (!spk || (selectedBatchId.value && spk.batch_id !== selectedBatchId.value)) {
-    selectedSpeakerId.value = null
+// 删除（二次确认）
+const pendingDeleteId = ref(null)
+
+const saving = ref(false)
+
+function toggleActive(q) {
+  pendingDeleteId.value = null
+  activeQuestionId.value = activeQuestionId.value === q.id ? null : q.id
+}
+
+function focusRef(refVal) {
+  const el = Array.isArray(refVal) ? refVal[0] : refVal
+  el?.focus?.()
+}
+
+function openAdd() {
+  editingId.value = null
+  pendingDeleteId.value = null
+  adding.value = true
+  newContent.value = ''
+  nextTick(() => focusRef(addTextarea.value))
+}
+
+function cancelAdd() {
+  adding.value = false
+  newContent.value = ''
+}
+
+async function submitAdd() {
+  const content = newContent.value.trim()
+  if (!content || saving.value) return
+  saving.value = true
+  try {
+    const data = await apiFetch('/api/interview/questions', {
+      method: 'POST',
+      body: { content }
+    })
+    if (data.question) questions.value.push(data.question)
+    cancelAdd()
+  } catch (e) {
+    alert(e.message || '添加失败')
+  } finally {
+    saving.value = false
   }
-})
+}
 
-async function loadBootstrap() {  loading.value = true
+function startEdit(q) {
+  adding.value = false
+  pendingDeleteId.value = null
+  editingId.value = q.id
+  editContent.value = q.content
+  nextTick(() => focusRef(editTextarea.value))
+}
+
+function cancelEdit() {
+  editingId.value = null
+  editContent.value = ''
+}
+
+async function submitEdit(q) {
+  const content = editContent.value.trim()
+  if (!content || saving.value) return
+  saving.value = true
+  try {
+    await apiFetch(`/api/interview/questions/${q.id}`, {
+      method: 'PUT',
+      body: { content }
+    })
+    q.content = content
+    cancelEdit()
+  } catch (e) {
+    alert(e.message || '保存失败')
+  } finally {
+    saving.value = false
+  }
+}
+
+function askDelete(q) {
+  editingId.value = null
+  pendingDeleteId.value = q.id
+}
+
+async function confirmDelete(q) {
+  if (saving.value) return
+  saving.value = true
+  try {
+    await apiFetch(`/api/interview/questions/${q.id}`, { method: 'DELETE' })
+    questions.value = questions.value.filter((item) => item.id !== q.id)
+    if (activeQuestionId.value === q.id) activeQuestionId.value = null
+    pendingDeleteId.value = null
+  } catch (e) {
+    alert(e.message || '删除失败')
+  } finally {
+    saving.value = false
+  }
+}
+
+async function loadBootstrap() {
+  loading.value = true
   error.value = ''
   try {
     const data = await apiFetch('/api/interview/bootstrap')
     questions.value = data.questions || []
-    batches.value = data.batches || []
-    speakers.value = data.speakers || []
-    if (currentIndex.value >= questions.value.length) currentIndex.value = 0
+    if (
+      activeQuestionId.value &&
+      !questions.value.some((q) => q.id === activeQuestionId.value)
+    ) {
+      activeQuestionId.value = null
+    }
   } catch (e) {
     error.value = e.message || '加载失败'
   } finally {
     loading.value = false
-  }
-}
-
-async function saveNote() {
-  if (!noteText.value.trim()) return
-  savingNote.value = true
-  noteSavedTip.value = ''
-  try {
-    await apiFetch('/api/interview/notes', {
-      method: 'POST',
-      body: {
-        batchId: selectedBatchId.value,
-        speakerId: selectedSpeakerId.value,
-        questionId: currentQuestion.value?.id || null,
-        content: noteText.value.trim(),
-        deviceId: getDeviceId()
-      }
-    })
-    noteText.value = ''
-    noteSavedTip.value = '已保存'
-    setTimeout(() => { noteSavedTip.value = '' }, 2500)
-  } catch (e) {
-    alert(e.message || '保存失败')
-  } finally {
-    savingNote.value = false
   }
 }
 
@@ -191,7 +296,7 @@ onMounted(loadBootstrap)
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
-  margin-bottom: 18px;
+  margin-bottom: 14px;
 }
 
 .top-title {
@@ -214,87 +319,178 @@ onMounted(loadBootstrap)
   text-align: center;
 }
 
-.question-tabs {
-  display: flex;
-  gap: 8px;
-  overflow-x: auto;
-  padding-bottom: 6px;
-  margin-bottom: 14px;
-}
-
-.q-pill {
-  flex: 0 0 auto;
-  min-width: 38px;
-  height: 38px;
-  border-radius: 999px;
-  border: 1.5px solid var(--line);
-  background: var(--surface);
-  font-size: 14px;
-  font-weight: 700;
-  color: var(--muted);
-}
-
-.q-pill.active {
-  background: var(--ink);
-  color: #fff;
-  border-color: var(--ink);
-}
-
-.prompt-card {
-  padding: 26px 22px;
-  margin-bottom: 18px;
-}
-
-.card-head {
+.list-head {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-}
-
-.muted {
-  color: var(--muted);
-  font-size: 14px;
-}
-
-.question-text {
-  margin: 18px 0 24px;
-  font-size: 26px;
-  line-height: 1.5;
-  font-weight: 700;
-  color: var(--ink);
-}
-
-.nav-row {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 12px;
-}
-
-.notes-card {
-  padding: 18px 20px;
-}
-
-.notes-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 12px;
-}
-.notes-head h3 {
-  margin: 0;
-  font-size: 15px;
-}
-
-.notes-meta {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
   gap: 10px;
+  flex-wrap: wrap;
   margin-bottom: 10px;
 }
 
+.list-tip {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.add-btn {
+  margin-left: auto;
+  flex: 0 0 auto;
+}
+
+.question-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.q-card {
+  border-radius: var(--radius);
+  border: 1.5px solid var(--line);
+  background: var(--surface);
+  transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+}
+
+.q-card.active {
+  border-color: var(--green);
+  background: var(--green-soft);
+  box-shadow: 0 4px 14px rgba(45, 106, 79, 0.12);
+}
+
+.q-card.editing {
+  border-color: var(--accent);
+  padding: 12px;
+}
+
+.q-select {
+  width: 100%;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px 14px 10px;
+  text-align: left;
+}
+
+.q-no {
+  flex: 0 0 auto;
+  width: 32px;
+  height: 32px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--surface-alt);
+  color: var(--muted);
+  font-size: 15px;
+  font-weight: 800;
+}
+
+.q-no.active {
+  background: var(--green);
+  color: #fff;
+}
+
+.q-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.q-text {
+  font-size: 18px;
+  line-height: 1.6;
+  font-weight: 600;
+  color: var(--ink);
+  word-break: break-word;
+}
+
+.q-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.q-flag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.6;
+}
+
+.q-flag-current {
+  background: var(--green);
+  color: #fff;
+}
+
+.q-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  padding: 0 10px 10px;
+}
+
+.q-act {
+  padding: 4px 10px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+  background: transparent;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.q-act:hover:not(:disabled) {
+  background: var(--surface-alt);
+  color: var(--ink);
+}
+
+.q-act-danger {
+  color: var(--danger);
+}
+
+.q-act-danger:hover:not(:disabled) {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.edit-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.edit-box {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.edit-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.edit-tip {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--muted);
+}
+
 @media (max-width: 560px) {
-  .notes-meta {
-    grid-template-columns: 1fr;
+  .q-text {
+    font-size: 17px;
   }
 }
 </style>
