@@ -174,17 +174,103 @@ router.get('/overview', (req, res) => {
 })
 
 // ---------- Word lists ----------
-router.get('/word-lists', (_req, res) => {
+router.get('/word-lists', (req, res) => {
+  const batchId = req.query.batchId ? Number(req.query.batchId) : null
+  const batchCond = batchId ? 'AND r.batch_id = ?' : ''
+  const params = batchId ? [batchId, batchId] : []
   const rows = db
     .prepare(
       `SELECT wl.*,
               (SELECT COUNT(*) FROM words w WHERE w.list_id = wl.id AND w.is_active = 1) AS word_count,
-              (SELECT COUNT(*) FROM words w WHERE w.list_id = wl.id) AS total_word_count
+              (SELECT COUNT(*) FROM words w WHERE w.list_id = wl.id) AS total_word_count,
+              (SELECT COUNT(DISTINCT r.word_id)
+                 FROM recordings r JOIN words w ON w.id = r.word_id
+                WHERE w.list_id = wl.id AND w.is_active = 1
+                  AND r.soft_deleted = 0 AND r.status = 'recorded' AND r.item_type = 'word' ${batchCond}) AS covered_count,
+              (SELECT COUNT(*) FROM words w WHERE w.list_id = wl.id AND w.is_active = 1
+                  AND NOT EXISTS (
+                    SELECT 1 FROM recordings r
+                     WHERE r.word_id = w.id AND r.soft_deleted = 0 AND r.status = 'recorded'
+                       AND r.item_type = 'word' ${batchCond}
+                  )) AS missing_count
        FROM word_lists wl
        ORDER BY wl.sort_order ASC, wl.id ASC`
     )
-    .all()
+    .all(...params)
   res.json({ wordLists: rows })
+})
+
+// 针对单个词表的漏词排查：列出尚未录到有效词汇录音的词条，并附带「谁标记过跳过 / 原因」
+router.get('/word-lists/:id/coverage', (req, res) => {
+  const id = Number(req.params.id)
+  const batchId = req.query.batchId ? Number(req.query.batchId) : null
+  const list = db.prepare('SELECT id, code, name FROM word_lists WHERE id = ?').get(id)
+  if (!list) return res.status(404).json({ error: '词表不存在' })
+
+  const words = db
+    .prepare(
+      `SELECT id, code, headword, category, sort_order
+       FROM words WHERE list_id = ? AND is_active = 1
+       ORDER BY sort_order ASC, id ASC`
+    )
+    .all(id)
+
+  const batchCond = batchId ? 'AND r.batch_id = ?' : ''
+  const params = batchId ? [id, batchId] : [id]
+
+  const recordedRows = db
+    .prepare(
+      `SELECT DISTINCT r.word_id
+       FROM recordings r JOIN words w ON w.id = r.word_id
+       WHERE w.list_id = ? AND w.is_active = 1
+         AND r.soft_deleted = 0 AND r.status = 'recorded' AND r.item_type = 'word' ${batchCond}`
+    )
+    .all(...params)
+  const coveredSet = new Set(recordedRows.map((r) => r.word_id))
+
+  const skippedRows = db
+    .prepare(
+      `SELECT r.word_id, r.skip_reason, r.note,
+              s.id AS speaker_id, s.code AS speaker_code, s.name AS speaker_name
+       FROM recordings r
+       JOIN speakers s ON s.id = r.speaker_id
+       JOIN words w ON w.id = r.word_id
+       WHERE w.list_id = ? AND w.is_active = 1
+         AND r.soft_deleted = 0 AND r.status = 'skipped' AND r.item_type = 'word' ${batchCond}
+       ORDER BY s.id ASC, r.id DESC`
+    )
+    .all(...params)
+  const skippedByWord = new Map()
+  for (const s of skippedRows) {
+    if (!skippedByWord.has(s.word_id)) skippedByWord.set(s.word_id, [])
+    const arr = skippedByWord.get(s.word_id)
+    // 同一录音人对同一词条可能多次跳过，只保留最新一条，避免排查信息重复
+    if (!arr.some((x) => x.speaker_id === s.speaker_id)) {
+      arr.push({
+        speaker_id: s.speaker_id,
+        speaker_code: s.speaker_code,
+        speaker_name: s.speaker_name,
+        skip_reason: s.skip_reason || '',
+        note: s.note || ''
+      })
+    }
+  }
+
+  const missingWords = words
+    .filter((w) => !coveredSet.has(w.id))
+    .map((w) => ({ ...w, skipped: skippedByWord.get(w.id) || [] }))
+
+  res.json({
+    listId: id,
+    listCode: list.code,
+    listName: list.name,
+    batchId,
+    totalWords: words.length,
+    coveredCount: words.length - missingWords.length,
+    missingCount: missingWords.length,
+    skippedOnlyCount: missingWords.filter((w) => w.skipped.length > 0).length,
+    missingWords
+  })
 })
 
 router.post('/word-lists', (req, res) => {
@@ -450,11 +536,15 @@ router.post('/words', (req, res) => {
   const category = String(req.body?.category || '通用').trim()
   const hint = String(req.body?.hint || '').trim()
   const exampleSentence = String(req.body?.example_sentence || '').trim()
-  const sortOrder = Number(req.body?.sort_order) || 0
   const listId = resolveListId(req.body?.list_id)
 
   if (!code || !headword) return res.status(400).json({ error: '词目编号和词目必填' })
   if (!listId) return res.status(400).json({ error: '所属词表不存在' })
+  // 未指定排序时追加到词表末尾，避免默认 0 排到最前面
+  const hasSort = req.body?.sort_order !== undefined && req.body?.sort_order !== null && req.body?.sort_order !== ''
+  const sortOrder = hasSort
+    ? Number(req.body.sort_order) || 0
+    : (Number(db.prepare('SELECT MAX(sort_order) AS max_order FROM words WHERE list_id = ?').get(listId)?.max_order) || 0) + 1
   try {
     const info = db
       .prepare(
@@ -473,20 +563,32 @@ router.put('/words/:id', (req, res) => {
   const existing = db.prepare('SELECT * FROM words WHERE id = ?').get(id)
   if (!existing) return res.status(404).json({ error: '词条不存在' })
 
-  db.prepare(
-    `UPDATE words
-     SET headword = ?, category = ?, hint = ?, example_sentence = ?, sort_order = ?, is_active = ?
-     WHERE id = ?`
-  ).run(
-    req.body.headword ?? existing.headword,
-    req.body.category ?? existing.category,
-    req.body.hint ?? existing.hint,
-    req.body.example_sentence ?? existing.example_sentence,
-    Number(req.body.sort_order ?? existing.sort_order),
-    req.body.is_active === undefined ? existing.is_active : req.body.is_active ? 1 : 0,
-    id
-  )
-  res.json({ ok: true, word: db.prepare('SELECT * FROM words WHERE id = ?').get(id) })
+  const nextCode = req.body.code !== undefined ? String(req.body.code || '').trim() : existing.code
+  const nextHeadword =
+    req.body.headword !== undefined ? String(req.body.headword || '').trim() : existing.headword
+  if (!nextCode || !nextHeadword) return res.status(400).json({ error: '词目编号和词目必填' })
+
+  try {
+    db.prepare(
+      `UPDATE words
+       SET code = ?, headword = ?, category = ?, hint = ?, example_sentence = ?, sort_order = ?, is_active = ?
+       WHERE id = ?`
+    ).run(
+      nextCode,
+      nextHeadword,
+      req.body.category !== undefined ? String(req.body.category || '').trim() : existing.category,
+      req.body.hint !== undefined ? String(req.body.hint || '').trim() : existing.hint,
+      req.body.example_sentence !== undefined
+        ? String(req.body.example_sentence || '').trim()
+        : existing.example_sentence,
+      Number(req.body.sort_order ?? existing.sort_order),
+      req.body.is_active === undefined ? existing.is_active : req.body.is_active ? 1 : 0,
+      id
+    )
+    res.json({ ok: true, word: db.prepare('SELECT * FROM words WHERE id = ?').get(id) })
+  } catch {
+    res.status(400).json({ error: '该词表下词目编号已存在' })
+  }
 })
 
 router.delete('/words/:id', (req, res) => {
@@ -499,6 +601,92 @@ router.delete('/words/:id', (req, res) => {
   }
   db.prepare('DELETE FROM words WHERE id = ?').run(id)
   res.json({ ok: true })
+})
+
+// 把选中的词条编入（移入 / 复制到）另一个词表，支持单条与批量
+router.post('/words/transfer', (req, res) => {
+  const ids = [...new Set((Array.isArray(req.body?.ids) ? req.body.ids : []).map(Number).filter(Boolean))]
+  const targetListId = Number(req.body?.targetListId ?? req.body?.target_list_id)
+  const mode = req.body?.mode === 'copy' ? 'copy' : 'move'
+
+  if (!ids.length) return res.status(400).json({ error: '请先选择词条' })
+  const target = db.prepare('SELECT id, name FROM word_lists WHERE id = ?').get(targetListId)
+  if (!target) return res.status(400).json({ error: '目标词表不存在' })
+
+  const rows = ids
+    .map((id) => db.prepare('SELECT * FROM words WHERE id = ?').get(id))
+    .filter(Boolean)
+  if (!rows.length) return res.status(400).json({ error: '所选词条不存在' })
+  // 保持词条原本的展示顺序（同一来源词表内按 sort_order）
+  rows.sort((a, b) => a.list_id - b.list_id || a.sort_order - b.sort_order || a.id - b.id)
+
+  let nextOrder =
+    Number(db.prepare('SELECT MAX(sort_order) AS max_order FROM words WHERE list_id = ?').get(targetListId)?.max_order) || 0
+  const findConflict = db.prepare('SELECT id FROM words WHERE list_id = ? AND code = ?')
+  const result = { mode, targetListId, moved: 0, copied: 0, skipped: [] }
+
+  db.exec('BEGIN')
+  try {
+    for (const w of rows) {
+      if (mode === 'move' && w.list_id === targetListId) {
+        result.skipped.push({ id: w.id, code: w.code, headword: w.headword, reason: '已在目标词表' })
+        continue
+      }
+      if (findConflict.get(targetListId, w.code)) {
+        result.skipped.push({
+          id: w.id,
+          code: w.code,
+          headword: w.headword,
+          reason: mode === 'copy' ? '目标词表已有同编号词条' : '目标词表已有同编号词条，未移动'
+        })
+        continue
+      }
+      nextOrder += 1
+      if (mode === 'move') {
+        db.prepare('UPDATE words SET list_id = ?, sort_order = ? WHERE id = ?').run(targetListId, nextOrder, w.id)
+        result.moved += 1
+      } else {
+        db.prepare(
+          `INSERT INTO words (list_id, code, headword, category, hint, example_sentence, sort_order, is_active)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+        ).run(targetListId, w.code, w.headword, w.category, w.hint, w.example_sentence, nextOrder, w.is_active)
+        result.copied += 1
+      }
+    }
+    db.exec('COMMIT')
+  } catch (err) {
+    db.exec('ROLLBACK')
+    throw err
+  }
+  res.json({ ok: true, ...result })
+})
+
+// 批量删除词条：已有录音/跳过记录的词条自动跳过，避免破坏历史数据
+router.post('/words/batch-delete', (req, res) => {
+  const ids = [...new Set((Array.isArray(req.body?.ids) ? req.body.ids : []).map(Number).filter(Boolean))]
+  if (!ids.length) return res.status(400).json({ error: '请先选择词条' })
+
+  const result = { deleted: 0, skipped: [] }
+  const recStmt = db.prepare('SELECT COUNT(*) AS cnt FROM recordings WHERE word_id = ?')
+  db.exec('BEGIN')
+  try {
+    for (const id of ids) {
+      const row = db.prepare('SELECT id, code, headword FROM words WHERE id = ?').get(id)
+      if (!row) continue
+      const recCount = Number(recStmt.get(id)?.cnt) || 0
+      if (recCount) {
+        result.skipped.push({ ...row, reason: `已有 ${recCount} 条录音/跳过记录` })
+        continue
+      }
+      db.prepare('DELETE FROM words WHERE id = ?').run(id)
+      result.deleted += 1
+    }
+    db.exec('COMMIT')
+  } catch (err) {
+    db.exec('ROLLBACK')
+    throw err
+  }
+  res.json({ ok: true, ...result })
 })
 
 router.post('/words/import', (req, res) => {
@@ -519,6 +707,8 @@ router.post('/words/import', (req, res) => {
       is_active = 1
   `)
 
+  const baseOrder =
+    Number(db.prepare('SELECT MAX(sort_order) AS max_order FROM words WHERE list_id = ?').get(listId)?.max_order) || 0
   let count = 0
   db.exec('BEGIN')
   try {
@@ -533,7 +723,7 @@ router.post('/words/import', (req, res) => {
         String(w.category || '通用').trim(),
         String(w.hint || '').trim(),
         String(w.example_sentence || w.example || '').trim(),
-        Number(w.sort_order ?? idx + 1)
+        Number(w.sort_order ?? baseOrder + idx + 1)
       )
       count++
     })
