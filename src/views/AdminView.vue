@@ -483,7 +483,7 @@
                   </td>
                   <td>
                     <div class="edit-actions">
-                      <button type="button" class="btn btn-secondary btn-sm" @click="selectLexiconList(wl.id)">查看词条 / 漏词</button>
+                      <button type="button" class="btn btn-secondary btn-sm" @click="selectLexiconList(wl.id, true)">查看词条 / 漏词</button>
                       <button type="button" class="btn btn-secondary btn-sm" @click="startEditList(wl)">编辑</button>
                       <button type="button" class="btn btn-danger btn-sm" @click="deleteWordList(wl)">删除</button>
                     </div>
@@ -549,12 +549,18 @@
         </div>
 
         <div class="card section-card">
-          <div class="card-head-row">
+          <div class="card-head-row" style="margin-bottom: 0">
             <h3 style="margin: 0">{{ activeLexiconList?.name || '当前词表' }} · 词条（{{ words.length }}）</h3>
-            <span class="muted small">勾选词条可批量编入其他词表；按住 Shift 点击可连选区间</span>
+            <div class="collapse-actions">
+              <span class="muted small">勾选可批量编入其他词表；按住 Shift 点击可连选区间</span>
+              <button type="button" class="btn btn-secondary btn-sm" @click="showWordsPanel = !showWordsPanel">
+                {{ showWordsPanel ? '收起词条' : '展开词条' }}
+              </button>
+            </div>
           </div>
 
-          <div class="lexicon-toolbar">
+          <template v-if="showWordsPanel">
+          <div class="lexicon-toolbar" style="margin-top: 12px">
             <input v-model="wordSearch" class="input" style="max-width: 220px" placeholder="搜索编号 / 词目 / 分类…" />
             <div class="range-select">
               <span class="muted small">编号区间</span>
@@ -695,6 +701,7 @@
               </template>
             </tbody>
           </table>
+          </template>
         </div>
 
         <div v-if="activeLexiconList" ref="missingPanelEl" class="card section-card">
@@ -936,6 +943,7 @@ const wordEdit = ref({
   is_active: true
 })
 const showWordListsPanel = ref(false)
+const showWordsPanel = ref(false)
 const showMissingPanel = ref(false)
 const missingPanelEl = ref(null)
 const newWordListId = ref(null)
@@ -1290,11 +1298,12 @@ async function deleteWordList(wl) {
   }
 }
 
-async function selectLexiconList(id) {
+async function selectLexiconList(id, expandWords = false) {
   activeLexiconListId.value = id
   newWordListId.value = id
   assigningWordId.value = null
   editingWordId.value = null
+  if (expandWords) showWordsPanel.value = true
   wordSearch.value = ''
   rangeStart.value = ''
   rangeEnd.value = ''
@@ -1308,7 +1317,7 @@ async function selectLexiconList(id) {
 
 function onLexiconSelectChange(event) {
   const id = Number(event.target.value)
-  if (id) selectLexiconList(id)
+  if (id) selectLexiconList(id, true)
 }
 
 // ---------- Words ----------
@@ -1357,6 +1366,7 @@ async function createWord() {
       clearWordSelection()
       coverage.value = emptyCoverage()
     }
+    showWordsPanel.value = true
     await refreshAll()
   } catch (e) {
     alert(e.message)
@@ -1633,6 +1643,7 @@ async function importWords() {
     assigningWordId.value = null
     clearWordSelection()
     coverage.value = emptyCoverage()
+    showWordsPanel.value = true
     await refreshAll()
     const targetName = createdName || listNameById(listId) || '目标词表'
     alert(`已导入 ${res.imported} 条词目到「${targetName}」`)
