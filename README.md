@@ -17,7 +17,7 @@ swadesh-field-collector/
 ├── server/
 │   ├── index.js                 # Express 主服务、可选自签名 HTTPS、局域网 IP 打印、SPA 托管
 │   ├── db.js                    # 单文件 SQLite（data/swadesh.db）连接与版本化迁移
-│   ├── seed.js                  # 初始化示例批次、发音人、45 词示例词表与 4 组采访话题
+│   ├── seed.js                  # 为空项目初始化 6 位采集人、200 个词条与采访问题
 │   ├── routes/
 │   │   ├── collect.js           # 采集端 API（词表队列、词汇/例句幂等音频上传、跳过记录、对账）
 │   │   ├── interview.js         # 提示端 API（问题列表读取、现场添加/编辑/删除问题；笔记接口保留）
@@ -29,7 +29,7 @@ swadesh-field-collector/
 │       └── cert.js              # 自动生成局域网自签名 HTTPS 证书（麦克风权限所需）
 ├── data/
 │   ├── samples/
-│   │   ├── swadesh_sample.json  # 示例 Swadesh 词表（45 词，便于触发 30 词里程碑）
+│   │   ├── swadesh_200.json     # 完整词表，按编号依次分为 34、34、33、33、33、33 条
 │   │   └── interview_topics.json# 示例采访话题配置
 │   ├── audio/                   # 音频落盘目录（批次/词目/发音人）
 │   ├── certs/                   # 自动生成的本地自签名 HTTPS 证书
@@ -46,7 +46,7 @@ swadesh-field-collector/
 ```bash
 cd swadesh-field-collector
 npm install
-npm run seed      # 导入示例批次、发音人、Swadesh 词表与采访话题
+npm run seed      # 为空项目导入 6 位采集人及各自的词表，并初始化采访问题
 npm run build     # 构建前端静态资源到 dist/
 npm start         # 启动 HTTP 服务（默认端口 3456）
 ```

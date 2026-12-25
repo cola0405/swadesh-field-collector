@@ -5,65 +5,41 @@ import { SAMPLES_DIR } from './utils/paths.js'
 
 runMigrations()
 
-// Default word list
-let defaultList = db.prepare('SELECT id FROM word_lists ORDER BY id ASC LIMIT 1').get()
-if (!defaultList) {
-  const res = db
-    .prepare(`INSERT INTO word_lists (code, name, description, sort_order, is_active) VALUES ('DEFAULT', '默认词表', '系统初始词表', 0, 1)`)
-    .run()
-  defaultList = { id: Number(res.lastInsertRowid) }
-}
-const defaultListId = defaultList.id
-
-// Default batch
-const existingBatch = db.prepare('SELECT id FROM batches WHERE code = ?').get('B2026_01')
-let batchId
-if (!existingBatch) {
-  const res = db
-    .prepare(
-      `INSERT INTO batches (code, name, location, dialect_label, milestone_interval, word_list_id, is_active)
-       VALUES (?, ?, ?, ?, ?, ?, 1)`
-    )
-    .run('B2026_01', '2026 示范村方言语料采集试点批次', '示例村·东片区', '本地土话（示例）', 30, defaultListId)
-  batchId = Number(res.lastInsertRowid)
-} else {
-  batchId = existingBatch.id
-}
-
-// Default speakers
-const defaultSpeakers = [
-  { code: 'SPK01', name: '张伯（示例）', gender: '男', age_group: '65+岁', accent_note: '老派本村口音' },
-  { code: 'SPK02', name: '李阿姨（示例）', gender: '女', age_group: '50-64岁', accent_note: '中派口音，常与镇上往来' },
-  { code: 'SPK03', name: '小王（示例）', gender: '男', age_group: '20-34岁', accent_note: '新派口音，普通话流利' }
-]
-
-const insertSpeaker = db.prepare(`
-  INSERT OR IGNORE INTO speakers (code, name, gender, age_group, accent_note, batch_id, is_active)
-  VALUES (?, ?, ?, ?, ?, ?, 1)
-`)
-for (const s of defaultSpeakers) {
-  insertSpeaker.run(s.code, s.name, s.gender, s.age_group, s.accent_note, batchId)
-}
-
-// Seed sample Swadesh words into the default list
-const swadeshPath = path.join(SAMPLES_DIR, 'swadesh_sample.json')
-if (fs.existsSync(swadeshPath)) {
-  const words = JSON.parse(fs.readFileSync(swadeshPath, 'utf8'))
+// Only initialize assignments in an empty project. Preserve field edits on reruns.
+if (!db.prepare('SELECT 1 FROM batches UNION ALL SELECT 1 FROM speakers UNION ALL SELECT 1 FROM words LIMIT 1').get()) {
+  const words = JSON.parse(fs.readFileSync(path.join(SAMPLES_DIR, 'swadesh_200.json'), 'utf8'))
+  const speakerCount = 6
+  const insertList = db.prepare('INSERT INTO word_lists (code, name, sort_order) VALUES (?, ?, ?)')
+  const insertSpeaker = db.prepare('INSERT INTO speakers (code, name, batch_id, word_list_id) VALUES (?, ?, ?, ?)')
   const insertWord = db.prepare(`
-    INSERT OR IGNORE INTO words (list_id, code, headword, category, hint, example_sentence, sort_order, is_active)
-    VALUES (?, ?, ?, ?, ?, ?, ?, 1)
+    INSERT INTO words (list_id, code, headword, category, hint, example_sentence, sort_order)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
   `)
-  words.forEach((w, idx) => {
-    insertWord.run(
-      defaultListId,
-      w.code,
-      w.headword,
-      w.category || '通用',
-      w.hint || '',
-      w.example_sentence || '',
-      idx + 1
-    )
-  })
+
+  db.exec('BEGIN')
+  try {
+    const batch = db.prepare("INSERT INTO batches (code, name) VALUES ('B2026_01', 'Swadesh 200 方言采集')").run()
+    let start = 0
+    for (let i = 0; i < speakerCount; i++) {
+      const number = String(i + 1).padStart(2, '0')
+      const size = Math.floor(words.length / speakerCount) + (i < words.length % speakerCount ? 1 : 0)
+      const group = words.slice(start, start + size)
+      const name = `采集人${number}（${group[0].code}–${group.at(-1).code}）`
+      // The database migration already creates the first list.
+      const list = i === 0
+        ? db.prepare("UPDATE word_lists SET name = ?, description = '' WHERE code = 'DEFAULT' RETURNING id").get(name)
+        : { id: insertList.run(`SW${number}`, name, i).lastInsertRowid }
+      insertSpeaker.run(`SPK${number}`, `采集人${number}`, batch.lastInsertRowid, list.id)
+      group.forEach((w, index) => {
+        insertWord.run(list.id, w.code, w.headword, w.category, w.hint, w.example_sentence, index + 1)
+      })
+      start += size
+    }
+    db.exec('COMMIT')
+  } catch (err) {
+    db.exec('ROLLBACK')
+    throw err
+  }
 }
 
 // Seed sample interview questions (pure question list)
