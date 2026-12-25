@@ -409,12 +409,35 @@
       <!-- TAB 4: Lexicon (multiple word lists) -->
       <section v-if="activeTab === 'lexicon'" class="panel-grid">
         <div class="card section-card">
-          <h3>词表（分组）管理</h3>
-          <p class="muted small" style="margin: 0 0 10px">
-            可以把一整套词表拆成多个自定义词表（例如每组 40 词），在「批次与录音人」中为批次或录音人指定词表。
-            列表中的「已覆盖 / 漏词」按顶部当前批次范围统计（当前：{{ activeBatchId ? batchLabel(activeBatchId) : '全部批次' }}）。
-          </p>
-          <form class="row-form" @submit.prevent="createWordList">
+          <div class="card-head-row" style="margin-bottom: 0">
+            <h3 style="margin: 0">
+              词表清单
+              <span class="muted small" style="font-weight: 500; margin-left: 4px">共 {{ wordLists.length }} 个词表</span>
+            </h3>
+            <div class="collapse-actions">
+              <span class="muted small">当前词表</span>
+              <select
+                class="select"
+                style="width: auto; max-width: 240px; padding: 7px 10px"
+                :value="activeLexiconListId"
+                @change="onLexiconSelectChange"
+              >
+                <option v-for="wl in wordLists" :key="wl.id" :value="wl.id">
+                  {{ wl.name }}（{{ wl.word_count }} 词）
+                </option>
+              </select>
+              <button type="button" class="btn btn-secondary btn-sm" @click="showWordListsPanel = !showWordListsPanel">
+                {{ showWordListsPanel ? '收起词表清单' : '展开词表清单' }}
+              </button>
+            </div>
+          </div>
+
+          <template v-if="showWordListsPanel">
+            <p class="muted small" style="margin: 12px 0 10px">
+              可以把一整套词表拆成多个自定义词表（例如每组 40 词），在「批次与录音人」中为批次或录音人指定词表。
+              列表中的「已覆盖 / 漏词」按顶部当前批次范围统计（当前：{{ activeBatchId ? batchLabel(activeBatchId) : '全部批次' }}）。
+            </p>
+            <form class="row-form" @submit.prevent="createWordList">
             <input v-model="newList.code" class="input" style="max-width: 180px" placeholder="编号（可选，自动生成）" />
             <input v-model="newList.name" class="input" placeholder="词表名称（如：第一组 1-40 词）" required />
             <input v-model="newList.description" class="input" placeholder="说明（可选）" />
@@ -469,36 +492,7 @@
               </tr>
             </tbody>
           </table>
-        </div>
-
-        <div v-if="activeLexiconList" class="card section-card">
-          <div class="card-head-row">
-            <h3 style="margin: 0">漏词清单 · {{ activeLexiconList.name }}（{{ coverage.missingCount }}）</h3>
-            <span class="badge badge-accent">范围：{{ activeBatchId ? batchLabel(activeBatchId) : '全部批次' }}</span>
-          </div>
-          <div class="coverage-stats">
-            <span>词表词数 <strong>{{ coverage.totalWords }}</strong></span>
-            <span>已覆盖 <strong style="color: var(--green)">{{ coverage.coveredCount }}</strong></span>
-            <span>待补漏词 <strong style="color: var(--accent)">{{ coverage.missingCount }}</strong></span>
-            <span>其中被标记跳过 <strong>{{ coverage.skippedOnlyCount }}</strong></span>
-            <span class="muted">漏词 = 当前范围内尚无有效「词汇」录音的词条；后附录音人标记跳过的原因，方便重点排查。</span>
-          </div>
-          <p v-if="!coverage.missingCount" class="muted" style="margin: 0">
-            太棒了，当前范围内该词表全部词条均已有有效词汇录音。
-          </p>
-          <div v-else class="missing-grid">
-            <div v-for="w in coverage.missingWords" :key="w.id" class="missing-item">
-              <div>
-                <span class="mono">{{ w.code }}</span>
-                <strong style="margin-left: 4px">{{ w.headword }}</strong>
-                <span v-if="w.category" class="muted small" style="margin-left: 4px">{{ w.category }}</span>
-              </div>
-              <div v-if="w.skipped.length" class="muted small">
-                <span class="badge badge-amber" style="margin-right: 4px">已跳过</span>{{ skippedSummary(w) }}
-              </div>
-              <div v-else class="muted small">尚无录音或跳过记录</div>
-            </div>
-          </div>
+          </template>
         </div>
 
         <div class="two-col">
@@ -510,7 +504,7 @@
                 <option v-for="wl in wordLists" :key="wl.id" :value="wl.id">{{ wl.name }}（{{ wl.word_count }} 词）</option>
               </select>
               <div class="edit-grid">
-                <input v-model="newWord.code" class="input" placeholder="词条编号（如 SW046）" required />
+                <input v-model="newWord.code" class="input" placeholder="编号（如 SW046）" required />
                 <input v-model="newWord.headword" class="input" placeholder="词目（如：红）" required />
                 <input v-model="newWord.category" class="input" placeholder="分类（如：颜色）" />
                 <input v-model="newWord.hint" class="input" placeholder="采集提示（可选）" />
@@ -618,7 +612,7 @@
                 <th>词目</th>
                 <th>分类</th>
                 <th>提示</th>
-                <th>覆盖状态</th>
+                <th style="white-space: nowrap">覆盖状态</th>
                 <th>操作</th>
               </tr>
             </thead>
@@ -650,8 +644,31 @@
                   </td>
                   <td>
                     <div class="edit-actions" style="justify-content: flex-start">
+                      <button type="button" class="btn btn-secondary btn-sm" @click="startEditWord(w)">编辑</button>
                       <button type="button" class="btn btn-secondary btn-sm" @click="startAssignWord(w)">编入词表…</button>
                       <button type="button" class="btn btn-ghost btn-sm" @click="deleteWord(w)">删除</button>
+                    </div>
+                  </td>
+                </tr>
+                <tr v-if="editingWordId === w.id" class="assign-row">
+                  <td colspan="8">
+                    <div class="word-edit-form">
+                      <div class="word-edit-grid">
+                        <input v-model="wordEdit.code" class="input" placeholder="词条编号" />
+                        <input v-model="wordEdit.headword" class="input" placeholder="词目" />
+                        <input v-model="wordEdit.category" class="input" placeholder="分类" />
+                        <input v-model="wordEdit.hint" class="input" placeholder="采集提示（可选）" />
+                        <input v-model="wordEdit.example_sentence" class="input" placeholder="参考例句（可选）" />
+                      </div>
+                      <div class="word-edit-foot">
+                        <label class="checkbox-row">
+                          <input v-model="wordEdit.is_active" type="checkbox" /> 启用该词条（采集端可见）
+                        </label>
+                        <div class="edit-actions">
+                          <button type="button" class="btn btn-primary btn-sm" @click="saveWordEdit(w)">保存修改</button>
+                          <button type="button" class="btn btn-ghost btn-sm" @click="editingWordId = null">取消</button>
+                        </div>
+                      </div>
                     </div>
                   </td>
                 </tr>
@@ -678,6 +695,33 @@
               </template>
             </tbody>
           </table>
+        </div>
+
+        <div v-if="activeLexiconList" ref="missingPanelEl" class="card section-card">
+          <div class="card-head-row" style="margin-bottom: 0">
+            <h3 style="margin: 0">漏词清单 · {{ activeLexiconList.name }}（{{ coverage.missingCount }}）</h3>
+            <div class="collapse-actions">
+              <span class="badge badge-accent">范围：{{ activeBatchId ? batchLabel(activeBatchId) : '全部批次' }}</span>
+              <button type="button" class="btn btn-secondary btn-sm" @click="showMissingPanel = !showMissingPanel">
+                {{ showMissingPanel ? '收起漏词清单' : '展开漏词清单' }}
+              </button>
+            </div>
+          </div>
+          <template v-if="showMissingPanel">
+            <div class="coverage-stats" style="margin-top: 12px">
+              <span>词数 <strong>{{ coverage.totalWords }}</strong></span>
+              <span>已覆盖 <strong style="color: var(--green)">{{ coverage.coveredCount }}</strong></span>
+              <span>待补 <strong style="color: var(--accent)">{{ coverage.missingCount }}</strong></span>
+            </div>
+            <p v-if="!coverage.missingCount" class="muted" style="margin: 0">
+              当前范围内该词表全部词条均已有有效词汇录音。
+            </p>
+            <div v-else class="missing-chips">
+              <span v-for="w in coverage.missingWords" :key="w.id" class="missing-chip">
+                <span class="mono">{{ w.code }}</span> {{ w.headword }}
+              </span>
+            </div>
+          </template>
         </div>
       </section>
 
@@ -795,7 +839,7 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, nextTick, onMounted } from 'vue'
 import RoleBadge from '../components/RoleBadge.vue'
 import MilestoneOverlay from '../components/MilestoneOverlay.vue'
 import { apiFetch } from '../lib/api.js'
@@ -882,6 +926,18 @@ const rangeHint = ref('')
 const batchTargetListId = ref(null)
 const assigningWordId = ref(null)
 const assigningTargetId = ref(null)
+const editingWordId = ref(null)
+const wordEdit = ref({
+  code: '',
+  headword: '',
+  category: '',
+  hint: '',
+  example_sentence: '',
+  is_active: true
+})
+const showWordListsPanel = ref(false)
+const showMissingPanel = ref(false)
+const missingPanelEl = ref(null)
 const newWordListId = ref(null)
 const importTarget = ref('current')
 const importNewList = ref({ name: '', code: '' })
@@ -936,12 +992,6 @@ function listNameById(id) {
 
 function otherWordLists(sourceListId) {
   return wordLists.value.filter((wl) => wl.id !== sourceListId)
-}
-
-function skippedSummary(w) {
-  return (w.skipped || [])
-    .map((s) => `${s.speaker_name}${s.skip_reason ? '（' + s.skip_reason + '）' : ''}`)
-    .join('、')
 }
 
 function batchSpeakerCount(batchId) {
@@ -1026,6 +1076,8 @@ async function refreshAll() {
   if (!activeLexiconListId.value || !wordLists.value.some((wl) => wl.id === activeLexiconListId.value)) {
     activeLexiconListId.value = wordLists.value[0]?.id || null
     clearWordSelection()
+    editingWordId.value = null
+    assigningWordId.value = null
   }
   if (!newWordListId.value || !wordLists.value.some((wl) => wl.id === newWordListId.value)) {
     newWordListId.value = activeLexiconListId.value
@@ -1079,7 +1131,11 @@ async function goLexiconForMissing() {
     newWordListId.value = targetId
   }
   clearWordSelection()
+  editingWordId.value = null
   await switchTab('lexicon')
+  showMissingPanel.value = true
+  await nextTick()
+  missingPanelEl.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
 }
 
 async function loadRecordings() {
@@ -1238,6 +1294,7 @@ async function selectLexiconList(id) {
   activeLexiconListId.value = id
   newWordListId.value = id
   assigningWordId.value = null
+  editingWordId.value = null
   wordSearch.value = ''
   rangeStart.value = ''
   rangeEnd.value = ''
@@ -1247,6 +1304,11 @@ async function selectLexiconList(id) {
     batchTargetListId.value = wordLists.value.find((wl) => wl.id !== id)?.id || null
   }
   await Promise.all([loadWords(), loadCoverage()])
+}
+
+function onLexiconSelectChange(event) {
+  const id = Number(event.target.value)
+  if (id) selectLexiconList(id)
 }
 
 // ---------- Words ----------
@@ -1261,6 +1323,8 @@ async function loadWords() {
   words.value = data.words || []
   const validIds = new Set(words.value.map((w) => w.id))
   selectedWordIds.value = selectedWordIds.value.filter((id) => validIds.has(id))
+  if (editingWordId.value && !validIds.has(editingWordId.value)) editingWordId.value = null
+  if (assigningWordId.value && !validIds.has(assigningWordId.value)) assigningWordId.value = null
 }
 
 async function loadCoverage() {
@@ -1299,11 +1363,41 @@ async function createWord() {
   }
 }
 
+function startEditWord(w) {
+  assigningWordId.value = null
+  editingWordId.value = w.id
+  wordEdit.value = {
+    code: w.code || '',
+    headword: w.headword || '',
+    category: w.category || '',
+    hint: w.hint || '',
+    example_sentence: w.example_sentence || '',
+    is_active: !!w.is_active
+  }
+}
+
+async function saveWordEdit(w) {
+  const code = wordEdit.value.code.trim()
+  const headword = wordEdit.value.headword.trim()
+  if (!code || !headword) return alert('词条编号和词目必填')
+  try {
+    await apiFetch(`/api/admin/words/${w.id}`, {
+      method: 'PUT',
+      body: { ...wordEdit.value, code, headword }
+    })
+    editingWordId.value = null
+    await refreshAll()
+  } catch (e) {
+    alert('保存失败：' + e.message)
+  }
+}
+
 async function deleteWord(w) {
   if (!confirm(`确认删除词条「${w.headword}」？`)) return
   try {
     await apiFetch(`/api/admin/words/${w.id}`, { method: 'DELETE' })
     if (assigningWordId.value === w.id) assigningWordId.value = null
+    if (editingWordId.value === w.id) editingWordId.value = null
     await refreshAll()
   } catch (e) {
     alert(e.message)
@@ -1439,6 +1533,7 @@ function startAssignWord(w) {
     assigningWordId.value = null
     return
   }
+  editingWordId.value = null
   assigningWordId.value = w.id
   assigningTargetId.value = otherWordLists(w.list_id)[0]?.id || null
 }
@@ -1831,20 +1926,25 @@ onMounted(async () => {
   font-size: 15px;
 }
 
-.missing-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+.collapse-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.missing-chips {
+  display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
-.missing-item {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 7px 10px;
+.missing-chip {
+  padding: 5px 10px;
   border-radius: 8px;
   background: var(--surface-alt);
   border: 1px solid var(--line);
   font-size: 13px;
+  white-space: nowrap;
 }
 
 .lexicon-toolbar {
@@ -1912,6 +2012,23 @@ onMounted(async () => {
   gap: 8px;
   align-items: center;
   font-size: 13px;
+}
+.word-edit-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.word-edit-grid {
+  display: grid;
+  grid-template-columns: 1.1fr 1fr 0.8fr 1.4fr 1.6fr;
+  gap: 8px;
+}
+.word-edit-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
 }
 
 .inline-form {
@@ -1986,7 +2103,8 @@ onMounted(async () => {
   .qc-filter-bar {
     grid-template-columns: 1fr;
   }
-  .edit-grid {
+  .edit-grid,
+  .word-edit-grid {
     grid-template-columns: 1fr;
   }
 }

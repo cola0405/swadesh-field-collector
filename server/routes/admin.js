@@ -563,20 +563,32 @@ router.put('/words/:id', (req, res) => {
   const existing = db.prepare('SELECT * FROM words WHERE id = ?').get(id)
   if (!existing) return res.status(404).json({ error: '词条不存在' })
 
-  db.prepare(
-    `UPDATE words
-     SET headword = ?, category = ?, hint = ?, example_sentence = ?, sort_order = ?, is_active = ?
-     WHERE id = ?`
-  ).run(
-    req.body.headword ?? existing.headword,
-    req.body.category ?? existing.category,
-    req.body.hint ?? existing.hint,
-    req.body.example_sentence ?? existing.example_sentence,
-    Number(req.body.sort_order ?? existing.sort_order),
-    req.body.is_active === undefined ? existing.is_active : req.body.is_active ? 1 : 0,
-    id
-  )
-  res.json({ ok: true, word: db.prepare('SELECT * FROM words WHERE id = ?').get(id) })
+  const nextCode = req.body.code !== undefined ? String(req.body.code || '').trim() : existing.code
+  const nextHeadword =
+    req.body.headword !== undefined ? String(req.body.headword || '').trim() : existing.headword
+  if (!nextCode || !nextHeadword) return res.status(400).json({ error: '词目编号和词目必填' })
+
+  try {
+    db.prepare(
+      `UPDATE words
+       SET code = ?, headword = ?, category = ?, hint = ?, example_sentence = ?, sort_order = ?, is_active = ?
+       WHERE id = ?`
+    ).run(
+      nextCode,
+      nextHeadword,
+      req.body.category !== undefined ? String(req.body.category || '').trim() : existing.category,
+      req.body.hint !== undefined ? String(req.body.hint || '').trim() : existing.hint,
+      req.body.example_sentence !== undefined
+        ? String(req.body.example_sentence || '').trim()
+        : existing.example_sentence,
+      Number(req.body.sort_order ?? existing.sort_order),
+      req.body.is_active === undefined ? existing.is_active : req.body.is_active ? 1 : 0,
+      id
+    )
+    res.json({ ok: true, word: db.prepare('SELECT * FROM words WHERE id = ?').get(id) })
+  } catch {
+    res.status(400).json({ error: '该词表下词目编号已存在' })
+  }
 })
 
 router.delete('/words/:id', (req, res) => {
