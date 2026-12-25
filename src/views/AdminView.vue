@@ -70,7 +70,7 @@
             </option>
           </select>
           <div class="muted small" style="align-self: center">
-            统计与漏词范围按所选词表计算；切换顶部批次会自动带出该批次指定的词表。
+            统计范围按所选词表计算；各词表的漏词清单已移到「词表管理」中按词表逐条排查。
           </div>
         </div>
 
@@ -94,6 +94,9 @@
           <div class="card kpi-card">
             <div class="kpi-label">待补漏词</div>
             <div class="kpi-value" style="color: var(--accent)">{{ overview.missingWordsCount }}</div>
+            <button type="button" class="btn btn-ghost btn-sm" style="padding: 4px 0 0; min-height: 0" @click="goLexiconForMissing">
+              到「词表管理」按词表排查 →
+            </button>
           </div>
           <div class="card kpi-card">
             <div class="kpi-label">有效音轨 / 回收站</div>
@@ -133,16 +136,6 @@
               </tr>
             </tbody>
           </table>
-        </div>
-
-        <div class="card section-card">
-          <h3>全局漏词清单（{{ overview.missingWords?.length || 0 }}）</h3>
-          <p v-if="!overview.missingWords?.length" class="muted">太棒了，当前范围内全部词条均已有有效录音！</p>
-          <div v-else class="missing-chips">
-            <span v-for="w in overview.missingWords" :key="w.id" class="missing-chip">
-              <span class="mono">{{ w.code }}</span> {{ w.headword }}
-            </span>
-          </div>
         </div>
       </section>
 
@@ -418,11 +411,12 @@
         <div class="card section-card">
           <h3>词表（分组）管理</h3>
           <p class="muted small" style="margin: 0 0 10px">
-            可以把 200 词拆成多个自定义词表（例如每组 50 词），在「批次与录音人」中为批次或录音人指定词表。
+            可以把一整套词表拆成多个自定义词表（例如每组 40 词），在「批次与录音人」中为批次或录音人指定词表。
+            列表中的「已覆盖 / 漏词」按顶部当前批次范围统计（当前：{{ activeBatchId ? batchLabel(activeBatchId) : '全部批次' }}）。
           </p>
           <form class="row-form" @submit.prevent="createWordList">
             <input v-model="newList.code" class="input" style="max-width: 180px" placeholder="编号（可选，自动生成）" />
-            <input v-model="newList.name" class="input" placeholder="词表名称（如：第一组 1-50 词）" required />
+            <input v-model="newList.name" class="input" placeholder="词表名称（如：第一组 1-40 词）" required />
             <input v-model="newList.description" class="input" placeholder="说明（可选）" />
             <button type="submit" class="btn btn-primary btn-sm">新建词表</button>
           </form>
@@ -434,6 +428,8 @@
                 <th>名称</th>
                 <th>说明</th>
                 <th>词数</th>
+                <th>已覆盖</th>
+                <th>漏词</th>
                 <th>操作</th>
               </tr>
             </thead>
@@ -444,6 +440,8 @@
                   <td><input v-model="listEdit.name" class="input" /></td>
                   <td><input v-model="listEdit.description" class="input" /></td>
                   <td>{{ wl.word_count }}</td>
+                  <td>{{ wl.covered_count ?? '-' }}</td>
+                  <td>{{ wl.missing_count ?? '-' }}</td>
                   <td>
                     <div class="edit-actions">
                       <button type="button" class="btn btn-primary btn-sm" @click="saveWordList(wl.id)">保存</button>
@@ -455,10 +453,14 @@
                   <td class="mono">{{ wl.code }}</td>
                   <td><strong>{{ wl.name }}</strong></td>
                   <td class="muted">{{ wl.description || '-' }}</td>
-                  <td><span class="badge badge-green">{{ wl.word_count }}</span></td>
+                  <td><span class="badge">{{ wl.word_count }}</span></td>
+                  <td><span class="badge badge-green">{{ wl.covered_count ?? 0 }}</span></td>
+                  <td>
+                    <span class="badge" :class="wl.missing_count > 0 ? 'badge-amber' : 'badge-green'">{{ wl.missing_count ?? 0 }}</span>
+                  </td>
                   <td>
                     <div class="edit-actions">
-                      <button type="button" class="btn btn-secondary btn-sm" @click="selectLexiconList(wl.id)">查看词条</button>
+                      <button type="button" class="btn btn-secondary btn-sm" @click="selectLexiconList(wl.id)">查看词条 / 漏词</button>
                       <button type="button" class="btn btn-secondary btn-sm" @click="startEditList(wl)">编辑</button>
                       <button type="button" class="btn btn-danger btn-sm" @click="deleteWordList(wl)">删除</button>
                     </div>
@@ -469,57 +471,213 @@
           </table>
         </div>
 
+        <div v-if="activeLexiconList" class="card section-card">
+          <div class="card-head-row">
+            <h3 style="margin: 0">漏词清单 · {{ activeLexiconList.name }}（{{ coverage.missingCount }}）</h3>
+            <span class="badge badge-accent">范围：{{ activeBatchId ? batchLabel(activeBatchId) : '全部批次' }}</span>
+          </div>
+          <div class="coverage-stats">
+            <span>词表词数 <strong>{{ coverage.totalWords }}</strong></span>
+            <span>已覆盖 <strong style="color: var(--green)">{{ coverage.coveredCount }}</strong></span>
+            <span>待补漏词 <strong style="color: var(--accent)">{{ coverage.missingCount }}</strong></span>
+            <span>其中被标记跳过 <strong>{{ coverage.skippedOnlyCount }}</strong></span>
+            <span class="muted">漏词 = 当前范围内尚无有效「词汇」录音的词条；后附录音人标记跳过的原因，方便重点排查。</span>
+          </div>
+          <p v-if="!coverage.missingCount" class="muted" style="margin: 0">
+            太棒了，当前范围内该词表全部词条均已有有效词汇录音。
+          </p>
+          <div v-else class="missing-grid">
+            <div v-for="w in coverage.missingWords" :key="w.id" class="missing-item">
+              <div>
+                <span class="mono">{{ w.code }}</span>
+                <strong style="margin-left: 4px">{{ w.headword }}</strong>
+                <span v-if="w.category" class="muted small" style="margin-left: 4px">{{ w.category }}</span>
+              </div>
+              <div v-if="w.skipped.length" class="muted small">
+                <span class="badge badge-amber" style="margin-right: 4px">已跳过</span>{{ skippedSummary(w) }}
+              </div>
+              <div v-else class="muted small">尚无录音或跳过记录</div>
+            </div>
+          </div>
+        </div>
+
         <div class="two-col">
           <div class="card section-card">
-            <h3>
-              新增词条
-              <span class="badge badge-green" style="margin-left: 6px">{{ activeLexiconList?.name || '未选择词表' }}</span>
-            </h3>
+            <h3>新增词条</h3>
             <form class="inline-form" @submit.prevent="createWord">
-              <input v-model="newWord.code" class="input" placeholder="词目编号 (如 SW046)" required />
-              <input v-model="newWord.headword" class="input" placeholder="词目（如：红）" required />
-              <input v-model="newWord.category" class="input" placeholder="分类（如：颜色）" />
-              <input v-model="newWord.hint" class="input" placeholder="采集提示（可选）" />
+              <label class="field-label">添加到词表</label>
+              <select v-model="newWordListId" class="select">
+                <option v-for="wl in wordLists" :key="wl.id" :value="wl.id">{{ wl.name }}（{{ wl.word_count }} 词）</option>
+              </select>
+              <div class="edit-grid">
+                <input v-model="newWord.code" class="input" placeholder="词条编号（如 SW046）" required />
+                <input v-model="newWord.headword" class="input" placeholder="词目（如：红）" required />
+                <input v-model="newWord.category" class="input" placeholder="分类（如：颜色）" />
+                <input v-model="newWord.hint" class="input" placeholder="采集提示（可选）" />
+              </div>
               <input v-model="newWord.example_sentence" class="input" placeholder="参考例句（可选）" />
-              <button type="submit" class="btn btn-primary btn-sm" :disabled="!activeLexiconListId">添加到当前词表</button>
+              <button type="submit" class="btn btn-primary btn-sm" :disabled="!newWordListId">
+                添加到「{{ listNameById(newWordListId) || '未选择词表' }}」
+              </button>
             </form>
-
-            <h3 style="margin-top: 24px">批量导入 JSON 到当前词表</h3>
-            <p class="muted small" style="margin: 0 0 8px">
-              粘贴 JSON 数组（每项含 code, headword, category, hint, example_sentence），导入到「{{ activeLexiconList?.name || '-' }}」；同编号词目会被覆盖更新。
-            </p>
-            <textarea v-model="importJson" class="textarea mono" rows="6" placeholder='[{"code":"SW101","headword":"天","category":"自然"}]'></textarea>
-            <button type="button" class="btn btn-green btn-sm" style="margin-top: 8px" :disabled="!activeLexiconListId" @click="importWords">执行批量导入</button>
           </div>
 
-          <div class="card section-card" style="max-height: 640px; overflow-y: auto">
-            <h3>{{ activeLexiconList?.name || '当前词表' }}（{{ words.length }}）</h3>
-            <table class="data-table">
-              <thead>
-                <tr>
-                  <th>编号</th>
-                  <th>词目</th>
-                  <th>分类</th>
-                  <th>提示</th>
-                  <th>操作</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr v-if="!words.length">
-                  <td colspan="5" style="text-align: center; color: var(--muted); padding: 20px">该词表暂无词条</td>
-                </tr>
-                <tr v-for="w in words" :key="w.id">
+          <div class="card section-card">
+            <h3>JSON 批量导入（可新建整套词表）</h3>
+            <p class="muted small" style="margin: 0 0 8px">
+              选择 JSON 文件或直接粘贴数组（每项含 code, headword, category, hint, example_sentence）。同词表内相同编号会被覆盖更新。
+              建议先用「新建词表并导入」导入完整词表，再在下方勾选区间词条拆分到子词表。
+            </p>
+            <div class="edit-grid">
+              <select v-model="importTarget" class="select">
+                <option value="current">导入到当前词表：{{ activeLexiconList?.name || '（未选择）' }}</option>
+                <option value="new">新建词表并导入…</option>
+                <option v-for="wl in wordLists" :key="wl.id" :value="wl.id">导入到：{{ wl.name }}（{{ wl.word_count }} 词）</option>
+              </select>
+              <label class="btn btn-secondary btn-sm" style="cursor: pointer; margin: 0">
+                {{ importFileName || '选择 JSON 文件…' }}
+                <input type="file" accept=".json,application/json" style="display: none" @change="onImportFileChange" />
+              </label>
+            </div>
+            <div v-if="importTarget === 'new'" class="edit-grid" style="margin-top: 8px">
+              <input v-model="importNewList.name" class="input" placeholder="新词表名称（如：Swadesh 200 完整词表）" />
+              <input v-model="importNewList.code" class="input" placeholder="新词表编号（可选，自动生成）" />
+            </div>
+            <textarea
+              v-model="importJson"
+              class="textarea mono"
+              rows="6"
+              style="margin-top: 8px"
+              placeholder='[{"code":"SW101","headword":"天","category":"自然"}]'
+            ></textarea>
+            <button type="button" class="btn btn-green btn-sm" style="margin-top: 8px" @click="importWords">执行批量导入</button>
+          </div>
+        </div>
+
+        <div class="card section-card">
+          <div class="card-head-row">
+            <h3 style="margin: 0">{{ activeLexiconList?.name || '当前词表' }} · 词条（{{ words.length }}）</h3>
+            <span class="muted small">勾选词条可批量编入其他词表；按住 Shift 点击可连选区间</span>
+          </div>
+
+          <div class="lexicon-toolbar">
+            <input v-model="wordSearch" class="input" style="max-width: 220px" placeholder="搜索编号 / 词目 / 分类…" />
+            <div class="range-select">
+              <span class="muted small">编号区间</span>
+              <input v-model="rangeStart" class="input mono" style="width: 96px" placeholder="SW001" />
+              <span class="muted">至</span>
+              <input v-model="rangeEnd" class="input mono" style="width: 96px" placeholder="SW040" />
+              <button type="button" class="btn btn-secondary btn-sm" @click="selectCodeRange">选中区间词条</button>
+            </div>
+            <span v-if="rangeHint" class="muted small">{{ rangeHint }}</span>
+            <button v-if="selectedWordIds.length" type="button" class="btn btn-ghost btn-sm" @click="clearWordSelection">清除选择</button>
+          </div>
+
+          <div v-if="selectedWordIds.length" class="batch-bar">
+            <strong>已选 {{ selectedWordIds.length }} 条</strong>
+            <span class="muted small">目标词表</span>
+            <select v-model="batchTargetListId" class="select" style="max-width: 240px">
+              <option v-for="wl in wordLists" :key="wl.id" :value="wl.id" :disabled="wl.id === activeLexiconListId">
+                {{ wl.name }}（{{ wl.word_count }} 词）{{ wl.id === activeLexiconListId ? '（当前）' : '' }}
+              </option>
+            </select>
+            <button
+              type="button"
+              class="btn btn-primary btn-sm"
+              :disabled="!batchTargetListId || batchTargetListId === activeLexiconListId"
+              @click="transferSelected('move')"
+            >
+              移入目标词表
+            </button>
+            <button
+              type="button"
+              class="btn btn-secondary btn-sm"
+              :disabled="!batchTargetListId || batchTargetListId === activeLexiconListId"
+              @click="transferSelected('copy')"
+            >
+              复制到目标词表
+            </button>
+            <button type="button" class="btn btn-danger btn-sm" @click="deleteSelectedWords">删除所选</button>
+            <span class="muted small">「移入」用于拆分词表（原词表不再保留）；「复制」保留原词表。</span>
+          </div>
+
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th class="col-check">
+                  <input
+                    type="checkbox"
+                    :checked="allFilteredSelected"
+                    :indeterminate="someFilteredSelected"
+                    aria-label="全选当前列表"
+                    @change="toggleAllFiltered"
+                  />
+                </th>
+                <th class="col-idx">#</th>
+                <th>编号</th>
+                <th>词目</th>
+                <th>分类</th>
+                <th>提示</th>
+                <th>覆盖状态</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-if="!filteredWords.length">
+                <td colspan="8" style="text-align: center; color: var(--muted); padding: 20px">
+                  {{ words.length ? '没有匹配搜索条件的词条' : '该词表暂无词条，可在上方新增或 JSON 导入' }}
+                </td>
+              </tr>
+              <template v-for="(w, idx) in filteredWords" :key="w.id">
+                <tr :class="{ 'row-selected': selectedWordIds.includes(w.id) }">
+                  <td class="col-check">
+                    <input
+                      type="checkbox"
+                      :checked="selectedWordIds.includes(w.id)"
+                      :aria-label="'选择 ' + w.code"
+                      @click="toggleWordSelection(w, idx, $event)"
+                    />
+                  </td>
+                  <td class="muted mono">{{ idx + 1 }}</td>
                   <td class="mono">{{ w.code }}</td>
                   <td><strong>{{ w.headword }}</strong></td>
                   <td>{{ w.category }}</td>
-                  <td class="muted">{{ w.hint || '-' }}</td>
+                  <td class="muted cell-hint" :title="w.hint || ''">{{ w.hint || '-' }}</td>
                   <td>
-                    <button type="button" class="btn btn-ghost btn-sm" @click="deleteWord(w)">删除</button>
+                    <span v-if="!w.is_active" class="badge">已停用</span>
+                    <span v-else-if="missingIdSet.has(w.id)" class="badge badge-amber">漏词</span>
+                    <span v-else class="badge badge-green">已覆盖</span>
+                  </td>
+                  <td>
+                    <div class="edit-actions" style="justify-content: flex-start">
+                      <button type="button" class="btn btn-secondary btn-sm" @click="startAssignWord(w)">编入词表…</button>
+                      <button type="button" class="btn btn-ghost btn-sm" @click="deleteWord(w)">删除</button>
+                    </div>
                   </td>
                 </tr>
-              </tbody>
-            </table>
-          </div>
+                <tr v-if="assigningWordId === w.id" class="assign-row">
+                  <td colspan="8">
+                    <div class="assign-bar">
+                      <span>将 <span class="mono">{{ w.code }}</span> <strong>{{ w.headword }}</strong> 编入：</span>
+                      <select v-model="assigningTargetId" class="select" style="max-width: 240px">
+                        <option v-for="wl in otherWordLists(w.list_id)" :key="wl.id" :value="wl.id">
+                          {{ wl.name }}（{{ wl.word_count }} 词）
+                        </option>
+                      </select>
+                      <button type="button" class="btn btn-primary btn-sm" :disabled="!assigningTargetId" @click="assignSingleWord(w, 'move')">
+                        移入（原词表移除）
+                      </button>
+                      <button type="button" class="btn btn-secondary btn-sm" :disabled="!assigningTargetId" @click="assignSingleWord(w, 'copy')">
+                        复制一份
+                      </button>
+                      <button type="button" class="btn btn-ghost btn-sm" @click="assigningWordId = null">取消</button>
+                      <span class="muted small">目标词表已有同编号词条时会自动跳过</span>
+                    </div>
+                  </td>
+                </tr>
+              </template>
+            </tbody>
+          </table>
         </div>
       </section>
 
@@ -649,7 +807,7 @@ const loginError = ref('')
 const loggingIn = ref(false)
 
 const tabs = [
-  { key: 'overview', label: '总览与漏词' },
+  { key: 'overview', label: '总览' },
   { key: 'qc', label: '录音质检与回收站' },
   { key: 'people', label: '批次与录音人' },
   { key: 'lexicon', label: '词表管理' },
@@ -713,6 +871,22 @@ const questionEditText = ref('')
 const activeLexiconListId = ref(null)
 const selectedPeopleBatchId = ref(null)
 
+// 词表管理：漏词排查、勾选 / 区间选中、批量编入
+const coverage = ref(emptyCoverage())
+const wordSearch = ref('')
+const selectedWordIds = ref([])
+const lastCheckedIndex = ref(-1)
+const rangeStart = ref('')
+const rangeEnd = ref('')
+const rangeHint = ref('')
+const batchTargetListId = ref(null)
+const assigningWordId = ref(null)
+const assigningTargetId = ref(null)
+const newWordListId = ref(null)
+const importTarget = ref('current')
+const importNewList = ref({ name: '', code: '' })
+const importFileName = ref('')
+
 const activeLexiconList = computed(
   () => wordLists.value.find((wl) => wl.id === activeLexiconListId.value) || null
 )
@@ -722,6 +896,53 @@ const selectedPeopleBatch = computed(
 const batchSpeakers = computed(() =>
   speakers.value.filter((s) => s.batch_id === selectedPeopleBatchId.value)
 )
+const filteredWords = computed(() => {
+  const q = wordSearch.value.trim().toLowerCase()
+  if (!q) return words.value
+  return words.value.filter((w) =>
+    [w.code, w.headword, w.category, w.hint].some((v) => String(v || '').toLowerCase().includes(q))
+  )
+})
+const missingIdSet = computed(() => new Set((coverage.value.missingWords || []).map((w) => w.id)))
+const allFilteredSelected = computed(
+  () =>
+    filteredWords.value.length > 0 &&
+    filteredWords.value.every((w) => selectedWordIds.value.includes(w.id))
+)
+const someFilteredSelected = computed(
+  () =>
+    !allFilteredSelected.value &&
+    filteredWords.value.some((w) => selectedWordIds.value.includes(w.id))
+)
+
+function emptyCoverage() {
+  return {
+    listId: null,
+    totalWords: 0,
+    coveredCount: 0,
+    missingCount: 0,
+    skippedOnlyCount: 0,
+    missingWords: []
+  }
+}
+
+function batchLabel(id) {
+  return batches.value.find((b) => b.id === id)?.name || ''
+}
+
+function listNameById(id) {
+  return wordLists.value.find((l) => l.id === Number(id))?.name || ''
+}
+
+function otherWordLists(sourceListId) {
+  return wordLists.value.filter((wl) => wl.id !== sourceListId)
+}
+
+function skippedSummary(w) {
+  return (w.skipped || [])
+    .map((s) => `${s.speaker_name}${s.skip_reason ? '（' + s.skip_reason + '）' : ''}`)
+    .join('、')
+}
 
 function batchSpeakerCount(batchId) {
   return speakers.value.filter((s) => s.batch_id === batchId).length
@@ -783,11 +1004,12 @@ async function refreshAll() {
   const qs = new URLSearchParams()
   if (activeBatchId.value) qs.set('batchId', String(activeBatchId.value))
   if (overviewListId.value) qs.set('listId', String(overviewListId.value))
+  const listQs = activeBatchId.value ? `?batchId=${activeBatchId.value}` : ''
   const [ov, bRes, sRes, lRes, setRes] = await Promise.all([
     apiFetch(`/api/admin/overview?${qs.toString()}`),
     apiFetch('/api/admin/batches'),
     apiFetch('/api/admin/speakers'),
-    apiFetch('/api/admin/word-lists'),
+    apiFetch(`/api/admin/word-lists${listQs}`),
     apiFetch('/api/admin/settings')
   ])
   overview.value = ov
@@ -803,6 +1025,20 @@ async function refreshAll() {
   }
   if (!activeLexiconListId.value || !wordLists.value.some((wl) => wl.id === activeLexiconListId.value)) {
     activeLexiconListId.value = wordLists.value[0]?.id || null
+    clearWordSelection()
+  }
+  if (!newWordListId.value || !wordLists.value.some((wl) => wl.id === newWordListId.value)) {
+    newWordListId.value = activeLexiconListId.value
+  }
+  if (!batchTargetListId.value || !wordLists.value.some((wl) => wl.id === batchTargetListId.value) || batchTargetListId.value === activeLexiconListId.value) {
+    batchTargetListId.value = wordLists.value.find((wl) => wl.id !== activeLexiconListId.value)?.id || null
+  }
+  if (
+    importTarget.value !== 'current' &&
+    importTarget.value !== 'new' &&
+    !wordLists.value.some((wl) => wl.id === importTarget.value)
+  ) {
+    importTarget.value = 'current'
   }
   if (!newBatch.value.word_list_id) {
     newBatch.value.word_list_id = activeLexiconListId.value
@@ -815,15 +1051,35 @@ async function refreshAll() {
   newSpeaker.value.batch_id = selectedPeopleBatchId.value
 
   if (activeTab.value === 'qc') await loadRecordings()
-  if (activeTab.value === 'lexicon') await loadWords()
+  if (activeTab.value === 'lexicon') {
+    await Promise.all([loadWords(), loadCoverage()])
+  }
   if (activeTab.value === 'interview') await loadInterview()
 }
 
 async function switchTab(key) {
   activeTab.value = key
   if (key === 'qc') await loadRecordings()
-  if (key === 'lexicon') await loadWords()
+  if (key === 'lexicon') {
+    await Promise.all([loadWords(), loadCoverage()])
+  }
   if (key === 'interview') await loadInterview()
+}
+
+async function goLexiconForMissing() {
+  const batch = batches.value.find((b) => b.id === activeBatchId.value)
+  const targetId =
+    overviewListId.value ||
+    activeLexiconListId.value ||
+    batch?.word_list_id ||
+    wordLists.value[0]?.id ||
+    null
+  if (targetId && wordLists.value.some((wl) => wl.id === targetId)) {
+    activeLexiconListId.value = targetId
+    newWordListId.value = targetId
+  }
+  clearWordSelection()
+  await switchTab('lexicon')
 }
 
 async function loadRecordings() {
@@ -940,11 +1196,13 @@ async function createWordList() {
   try {
     const res = await apiFetch('/api/admin/word-lists', { method: 'POST', body: newList.value })
     newList.value = { code: '', name: '', description: '' }
-    await refreshAll()
     if (res.wordList?.id) {
       activeLexiconListId.value = res.wordList.id
-      await loadWords()
+      newWordListId.value = res.wordList.id
+      coverage.value = emptyCoverage()
+      clearWordSelection()
     }
+    await refreshAll()
   } catch (e) {
     alert(e.message)
   }
@@ -960,7 +1218,6 @@ async function saveWordList(id) {
     await apiFetch(`/api/admin/word-lists/${id}`, { method: 'PUT', body: listEdit.value })
     editingListId.value = null
     await refreshAll()
-    if (activeTab.value === 'lexicon') await loadWords()
   } catch (e) {
     alert(e.message)
   }
@@ -972,7 +1229,6 @@ async function deleteWordList(wl) {
     await apiFetch(`/api/admin/word-lists/${wl.id}`, { method: 'DELETE' })
     if (activeLexiconListId.value === wl.id) activeLexiconListId.value = null
     await refreshAll()
-    if (activeTab.value === 'lexicon') await loadWords()
   } catch (e) {
     alert(e.message)
   }
@@ -980,28 +1236,63 @@ async function deleteWordList(wl) {
 
 async function selectLexiconList(id) {
   activeLexiconListId.value = id
-  await loadWords()
+  newWordListId.value = id
+  assigningWordId.value = null
+  wordSearch.value = ''
+  rangeStart.value = ''
+  rangeEnd.value = ''
+  clearWordSelection()
+  coverage.value = emptyCoverage()
+  if (batchTargetListId.value === id) {
+    batchTargetListId.value = wordLists.value.find((wl) => wl.id !== id)?.id || null
+  }
+  await Promise.all([loadWords(), loadCoverage()])
 }
 
 // ---------- Words ----------
 async function loadWords() {
-  if (!activeLexiconListId.value) {
+  const listId = activeLexiconListId.value
+  if (!listId) {
     words.value = []
     return
   }
-  const data = await apiFetch(`/api/admin/words?listId=${activeLexiconListId.value}`)
+  const data = await apiFetch(`/api/admin/words?listId=${listId}`)
+  if (listId !== activeLexiconListId.value) return
   words.value = data.words || []
+  const validIds = new Set(words.value.map((w) => w.id))
+  selectedWordIds.value = selectedWordIds.value.filter((id) => validIds.has(id))
+}
+
+async function loadCoverage() {
+  const listId = activeLexiconListId.value
+  if (!listId) {
+    coverage.value = emptyCoverage()
+    return
+  }
+  const qs = new URLSearchParams()
+  if (activeBatchId.value) qs.set('batchId', String(activeBatchId.value))
+  try {
+    const data = await apiFetch(`/api/admin/word-lists/${listId}/coverage?${qs.toString()}`)
+    if (data.listId === activeLexiconListId.value) coverage.value = data
+  } catch {
+    coverage.value = emptyCoverage()
+  }
 }
 
 async function createWord() {
-  if (!activeLexiconListId.value) return
+  const listId = Number(newWordListId.value || activeLexiconListId.value)
+  if (!listId) return alert('请选择要添加到的词表')
   try {
     await apiFetch('/api/admin/words', {
       method: 'POST',
-      body: { ...newWord.value, list_id: activeLexiconListId.value }
+      body: { ...newWord.value, list_id: listId }
     })
     newWord.value = { code: '', headword: '', category: '通用', hint: '', example_sentence: '' }
-    await loadWords()
+    if (listId !== activeLexiconListId.value) {
+      activeLexiconListId.value = listId
+      clearWordSelection()
+      coverage.value = emptyCoverage()
+    }
     await refreshAll()
   } catch (e) {
     alert(e.message)
@@ -1012,26 +1303,244 @@ async function deleteWord(w) {
   if (!confirm(`确认删除词条「${w.headword}」？`)) return
   try {
     await apiFetch(`/api/admin/words/${w.id}`, { method: 'DELETE' })
-    await loadWords()
+    if (assigningWordId.value === w.id) assigningWordId.value = null
     await refreshAll()
   } catch (e) {
     alert(e.message)
   }
 }
 
-async function importWords() {
-  if (!activeLexiconListId.value) return
+// ---------- 勾选 / 区间选中 / 批量编入 ----------
+function clearWordSelection() {
+  selectedWordIds.value = []
+  lastCheckedIndex.value = -1
+  rangeHint.value = ''
+}
+
+function toggleWordSelection(w, idx, event) {
+  rangeHint.value = ''
+  const checked = !!event.target.checked
+  const current = [...selectedWordIds.value]
+  if (event.shiftKey && lastCheckedIndex.value >= 0) {
+    const start = Math.min(lastCheckedIndex.value, idx)
+    const end = Math.max(lastCheckedIndex.value, idx)
+    const rangeIds = filteredWords.value.slice(start, end + 1).map((x) => x.id)
+    if (checked) selectedWordIds.value = [...new Set([...current, ...rangeIds])]
+    else selectedWordIds.value = current.filter((id) => !rangeIds.includes(id))
+  } else if (checked) {
+    selectedWordIds.value = [...new Set([...current, w.id])]
+  } else {
+    selectedWordIds.value = current.filter((id) => id !== w.id)
+  }
+  lastCheckedIndex.value = idx
+}
+
+function toggleAllFiltered(event) {
+  const checked = !!event.target.checked
+  const visibleIds = filteredWords.value.map((w) => w.id)
+  if (checked) selectedWordIds.value = [...new Set([...selectedWordIds.value, ...visibleIds])]
+  else selectedWordIds.value = selectedWordIds.value.filter((id) => !visibleIds.includes(id))
+  lastCheckedIndex.value = -1
+}
+
+function parseCodeKey(input) {
+  const text = String(input || '').trim().toUpperCase()
+  if (!text) return null
+  const m = /^(.*?)(\d+)$/.exec(text)
+  if (!m) return { prefix: text, num: null }
+  return { prefix: m[1], num: Number(m[2]) }
+}
+
+function selectCodeRange() {
+  const startKey = parseCodeKey(rangeStart.value)
+  const endKey = parseCodeKey(rangeEnd.value)
+  if (!startKey || !endKey) return alert('请填写起始和结束编号，例如 SW001 到 SW040')
+  const visible = filteredWords.value
+  let matched = []
+  if (startKey.num != null && endKey.num != null) {
+    const low = Math.min(startKey.num, endKey.num)
+    const high = Math.max(startKey.num, endKey.num)
+    const prefixes = [...new Set([startKey.prefix, endKey.prefix].filter(Boolean))]
+    matched = visible.filter((w) => {
+      const key = parseCodeKey(w.code)
+      if (!key || key.num == null) return false
+      if (key.num < low || key.num > high) return false
+      if (!prefixes.length) return true
+      return prefixes.some((p) => key.prefix === p || key.prefix.startsWith(p) || p.startsWith(key.prefix))
+    })
+  } else {
+    // 没有数字编号时，退化为按首尾词条在当前列表中的位置区间选择
+    const startIdx = visible.findIndex((w) => String(w.code).toUpperCase() === startKey.prefix)
+    const endIdx = visible.findIndex((w) => String(w.code).toUpperCase() === endKey.prefix)
+    if (startIdx >= 0 && endIdx >= 0) {
+      matched = visible.slice(Math.min(startIdx, endIdx), Math.max(startIdx, endIdx) + 1)
+    }
+  }
+  if (!matched.length) {
+    rangeHint.value = ''
+    return alert('当前列表内没有匹配该编号区间的词条')
+  }
+  selectedWordIds.value = [...new Set([...selectedWordIds.value, ...matched.map((w) => w.id)])]
+  rangeHint.value = `已选中区间内 ${matched.length} 条（累计已选 ${selectedWordIds.value.length} 条）`
+}
+
+async function runTransfer(ids, targetId, mode, { confirmFirst = true } = {}) {
+  const target = wordLists.value.find((wl) => wl.id === Number(targetId))
+  if (!target) {
+    alert('请先选择目标词表')
+    return false
+  }
+  if (mode === 'move' && Number(targetId) === activeLexiconListId.value) {
+    alert('目标词表不能是当前词表')
+    return false
+  }
+  const verb = mode === 'copy' ? '复制' : '移入'
+  if (confirmFirst) {
+    const extra =
+      mode === 'copy'
+        ? '复制会在目标词表生成新词条，原词表保持不变。'
+        : '移入后这些词条将从当前词表移除，已有录音记录会跟随词条归入新词表。'
+    if (!confirm(`确认将 ${ids.length} 条词条${verb}词表「${target.name}」？\n${extra}`)) return false
+  }
   try {
-    const parsed = JSON.parse(importJson.value)
-    if (!Array.isArray(parsed)) throw new Error('请粘贴 JSON 数组')
+    const res = await apiFetch('/api/admin/words/transfer', {
+      method: 'POST',
+      body: { ids, targetListId: Number(targetId), mode }
+    })
+    const done = mode === 'copy' ? res.copied : res.moved
+    let msg = `已${verb} ${done} 条词条到「${target.name}」`
+    if (res.skipped?.length) {
+      const preview = res.skipped
+        .slice(0, 5)
+        .map((s) => `${s.code}：${s.reason}`)
+        .join('；')
+      msg += `\n跳过 ${res.skipped.length} 条（${preview}${res.skipped.length > 5 ? ' 等' : ''}）`
+    }
+    alert(msg)
+    return true
+  } catch (e) {
+    alert(verb + '失败：' + e.message)
+    return false
+  }
+}
+
+async function transferSelected(mode) {
+  if (!selectedWordIds.value.length) return alert('请先勾选词条')
+  if (!batchTargetListId.value) return alert('请先选择目标词表')
+  const ok = await runTransfer([...selectedWordIds.value], batchTargetListId.value, mode)
+  if (!ok) return
+  assigningWordId.value = null
+  clearWordSelection()
+  await refreshAll()
+}
+
+function startAssignWord(w) {
+  if (assigningWordId.value === w.id) {
+    assigningWordId.value = null
+    return
+  }
+  assigningWordId.value = w.id
+  assigningTargetId.value = otherWordLists(w.list_id)[0]?.id || null
+}
+
+async function assignSingleWord(w, mode) {
+  const targetId = Number(assigningTargetId.value)
+  if (!targetId) return alert('请先选择要编入的目标词表')
+  const ok = await runTransfer([w.id], targetId, mode, { confirmFirst: false })
+  if (!ok) return
+  assigningWordId.value = null
+  selectedWordIds.value = selectedWordIds.value.filter((id) => id !== w.id)
+  await refreshAll()
+}
+
+async function deleteSelectedWords() {
+  const ids = [...selectedWordIds.value]
+  if (!ids.length) return
+  if (!confirm(`确认删除已选的 ${ids.length} 条词条？\n已有录音或跳过记录的词条会被跳过并保留。`)) return
+  try {
+    const res = await apiFetch('/api/admin/words/batch-delete', { method: 'POST', body: { ids } })
+    let msg = `已删除 ${res.deleted} 条词条`
+    if (res.skipped?.length) {
+      const preview = res.skipped
+        .slice(0, 5)
+        .map((s) => `${s.code}（${s.reason}）`)
+        .join('；')
+      msg += `\n跳过 ${res.skipped.length} 条：${preview}${res.skipped.length > 5 ? ' 等' : ''}`
+    }
+    alert(msg)
+    assigningWordId.value = null
+    clearWordSelection()
+    await refreshAll()
+  } catch (e) {
+    alert('删除失败：' + e.message)
+  }
+}
+
+// ---------- JSON 导入 ----------
+async function onImportFileChange(e) {
+  const file = e.target.files?.[0]
+  e.target.value = ''
+  if (!file) return
+  try {
+    importJson.value = await file.text()
+    importFileName.value = file.name
+  } catch {
+    alert('读取文件失败，请确认是 UTF-8 编码的 JSON 文件')
+  }
+}
+
+async function importWords() {
+  const raw = importJson.value.replace(/^\uFEFF/, '').trim()
+  if (!raw) return alert('请粘贴 JSON 或选择 JSON 文件')
+  let parsed
+  try {
+    parsed = JSON.parse(raw)
+  } catch (e) {
+    return alert('JSON 解析失败：' + e.message)
+  }
+  if (parsed && !Array.isArray(parsed) && Array.isArray(parsed.words)) parsed = parsed.words
+  if (!Array.isArray(parsed)) return alert('JSON 顶层应为数组，例如 [{"code":"SW001","headword":"我"}]')
+  if (!parsed.length) return alert('JSON 数组为空')
+
+  try {
+    let listId = null
+    let createdName = ''
+    if (importTarget.value === 'new') {
+      const name = importNewList.value.name.trim()
+      if (!name) return alert('请填写新建词表的名称')
+      const res = await apiFetch('/api/admin/word-lists', {
+        method: 'POST',
+        body: {
+          name,
+          code: importNewList.value.code.trim(),
+          description: `由 JSON 导入创建（${parsed.length} 条）`
+        }
+      })
+      listId = res.wordList.id
+      createdName = res.wordList.name
+      importNewList.value = { name: '', code: '' }
+      importTarget.value = 'current'
+    } else if (importTarget.value === 'current') {
+      listId = activeLexiconListId.value
+    } else {
+      listId = Number(importTarget.value)
+    }
+    if (!listId) return alert('请选择要导入到的词表')
+
     const res = await apiFetch('/api/admin/words/import', {
       method: 'POST',
-      body: { listId: activeLexiconListId.value, words: parsed }
+      body: { listId, words: parsed }
     })
     importJson.value = ''
-    alert(`已导入 ${res.imported} 条词目到「${activeLexiconList.value?.name || '当前词表'}」`)
-    await loadWords()
+    importFileName.value = ''
+    activeLexiconListId.value = listId
+    newWordListId.value = listId
+    assigningWordId.value = null
+    clearWordSelection()
+    coverage.value = emptyCoverage()
     await refreshAll()
+    const targetName = createdName || listNameById(listId) || '目标词表'
+    alert(`已导入 ${res.imported} 条词目到「${targetName}」`)
   } catch (e) {
     alert('导入失败：' + e.message)
   }
@@ -1296,17 +1805,112 @@ onMounted(async () => {
   background: var(--surface-alt);
 }
 
-.missing-chips {
+.card-head-row {
   display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
   flex-wrap: wrap;
-  gap: 8px;
+  margin-bottom: 12px;
+}
+.card-head-row h3 {
+  margin: 0;
 }
 
-.missing-chip {
-  padding: 5px 10px;
+.coverage-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  align-items: center;
+  font-size: 13px;
+  color: var(--muted);
+  margin-bottom: 12px;
+}
+.coverage-stats strong {
+  color: var(--ink);
+  font-size: 15px;
+}
+
+.missing-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 8px;
+}
+.missing-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 7px 10px;
   border-radius: 8px;
   background: var(--surface-alt);
   border: 1px solid var(--line);
+  font-size: 13px;
+}
+
+.lexicon-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  align-items: center;
+  margin-bottom: 10px;
+}
+.range-select {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.batch-bar {
+  position: sticky;
+  top: 8px;
+  z-index: 5;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  padding: 9px 12px;
+  margin-bottom: 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--surface-alt);
+  box-shadow: 0 2px 10px rgba(30, 29, 27, 0.08);
+}
+
+.data-table th.col-check,
+.data-table td.col-check {
+  width: 34px;
+  padding-right: 0;
+}
+.data-table th.col-idx,
+.data-table td.col-idx {
+  width: 40px;
+  padding-left: 4px;
+  color: var(--muted);
+}
+.data-table input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  cursor: pointer;
+}
+.data-table tr.row-selected {
+  background: var(--green-soft);
+}
+.cell-hint {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.data-table tr.assign-row td {
+  background: var(--surface-alt);
+  padding: 8px 10px;
+}
+.assign-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
   font-size: 13px;
 }
 
