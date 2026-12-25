@@ -52,7 +52,6 @@
 
         <p v-if="selectedBatchId || selectedSpeakerId" class="setup-hint">
           本次使用词表：<strong>{{ effectiveListName }}</strong>
-          <span v-if="effectiveMilestone"> · 每完成 {{ effectiveMilestone }} 条弹出致谢提示</span>
         </p>
 
         <button
@@ -93,7 +92,6 @@
         <div class="progress-meta">
           <span>第 {{ currentIndex + 1 }} / {{ words.length }} 词</span>
           <span>词汇 <strong>{{ wordRecordedCount }}</strong>/{{ words.length }} · 例句 <strong>{{ sentenceRecordedCount }}</strong>/{{ totalSentenceCount }}</span>
-          <span>每 {{ milestoneInterval }} 条致谢</span>
         </div>
         <div class="progress-track">
           <div class="progress-fill" :style="{ width: progressPercent + '%' }"></div>
@@ -103,13 +101,10 @@
       <!-- Focus Word Card -->
       <section v-if="currentWord" class="word-card card">
         <div class="word-meta">
-          <span class="badge">{{ currentWord.category || '通用' }}</span>
           <span class="mono muted">{{ currentWord.code }}</span>
         </div>
 
         <div class="headword">{{ currentWord.headword }}</div>
-
-        <p v-if="currentWord.hint" class="word-hint">提示：{{ currentWord.hint }}</p>
 
         <div class="example-box" :class="{ empty: !currentWord.has_sentence }">
           <span class="example-label">参考例句</span>
@@ -423,11 +418,6 @@ const effectiveListName = computed(() => {
     '默认词表'
   )
 })
-const effectiveMilestone = computed(() => {
-  if (!selectedBatchId.value && !selectedSpeakerId.value) return 0
-  return Math.max(5, Number(currentBatch.value?.milestone_interval) || Number(milestoneInterval.value) || 30)
-})
-
 const totalSentenceCount = computed(() => words.value.filter((w) => w.has_sentence).length)
 const wordRecordedCount = computed(() => words.value.filter((w) => w.word?.status === 'recorded').length)
 const wordSkippedCount = computed(() => words.value.filter((w) => w.word?.status === 'skipped').length)
@@ -1303,19 +1293,12 @@ onBeforeUnmount(() => {
 }
 
 .headword {
-  margin: 18px 0 8px;
+  margin: 14px 0 8px;
   font-size: clamp(46px, 14vw, 68px);
   font-weight: 800;
   text-align: center;
   line-height: 1.15;
   letter-spacing: 0.04em;
-}
-
-.word-hint {
-  margin: 0;
-  text-align: center;
-  font-size: 15px;
-  color: var(--muted);
 }
 
 .example-box {

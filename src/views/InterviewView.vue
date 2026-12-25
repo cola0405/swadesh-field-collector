@@ -17,48 +17,34 @@
       </section>
 
       <template v-else>
-        <!-- Question selector strip -->
-        <nav class="question-tabs" aria-label="问题列表">
-          <button
-            v-for="(q, i) in questions"
-            :key="q.id"
-            type="button"
-            class="q-pill"
-            :class="{ active: i === currentIndex }"
-            @click="currentIndex = i"
-          >
-            {{ i + 1 }}
-          </button>
-        </nav>
+        <!-- 全部问题一屏铺开，现场直接挑最顺的问题问 -->
+        <div class="list-head">
+          <span class="badge badge-green">共 {{ questions.length }} 题</span>
+          <span class="list-tip">点卡片设为「当前提问」，再点一次取消；不用按顺序问</span>
+        </div>
 
-        <!-- Active question card -->
-        <section v-if="currentQuestion" class="prompt-card card">
-          <div class="card-head">
-            <span class="badge badge-green">第 {{ currentIndex + 1 }} 题</span>
-            <span class="mono muted">{{ currentIndex + 1 }} / {{ questions.length }}</span>
-          </div>
-
-          <h2 class="question-text">{{ currentQuestion.content }}</h2>
-
-          <div class="nav-row">
+        <ol class="question-list">
+          <li v-for="(q, i) in questions" :key="q.id">
             <button
               type="button"
-              class="btn btn-secondary"
-              :disabled="currentIndex <= 0"
-              @click="currentIndex--"
+              class="q-card"
+              :class="{ active: activeQuestionId === q.id }"
+              :aria-pressed="activeQuestionId === q.id"
+              @click="toggleActive(q)"
             >
-              ← 上一题
+              <span class="q-no" :class="{ active: activeQuestionId === q.id }">{{ i + 1 }}</span>
+              <span class="q-main">
+                <span class="q-text">{{ q.content }}</span>
+                <span v-if="activeQuestionId === q.id || notesByQuestion[q.id]" class="q-foot">
+                  <span v-if="activeQuestionId === q.id" class="q-flag q-flag-current">当前提问</span>
+                  <span v-if="notesByQuestion[q.id]" class="q-flag q-flag-note">
+                    已记 {{ notesByQuestion[q.id] }} 条笔记
+                  </span>
+                </span>
+              </span>
             </button>
-            <button
-              type="button"
-              class="btn btn-primary"
-              :disabled="currentIndex >= questions.length - 1"
-              @click="currentIndex++"
-            >
-              下一题 →
-            </button>
-          </div>
-        </section>
+          </li>
+        </ol>
       </template>
 
       <!-- Lightweight text-only field notes (no mic, no recording state) -->
@@ -67,6 +53,13 @@
           <h3>文字笔记（可选，供后台导出摘要）</h3>
           <span v-if="noteSavedTip" class="badge badge-green">{{ noteSavedTip }}</span>
         </div>
+
+        <p class="notes-linked">
+          <template v-if="activeQuestion">
+            将关联到当前提问：<strong>第 {{ activeQuestionNo }} 题</strong>
+          </template>
+          <template v-else>未选择当前提问（可在上方点选一题，笔记会关联到该题）</template>
+        </p>
 
         <div class="notes-meta">
           <select v-model="selectedBatchId" class="select">
@@ -113,7 +106,8 @@ const error = ref('')
 const questions = ref([])
 const batches = ref([])
 const speakers = ref([])
-const currentIndex = ref(0)
+const activeQuestionId = ref(null)
+const notesByQuestion = ref({})
 
 const selectedBatchId = ref(null)
 const selectedSpeakerId = ref(null)
@@ -121,7 +115,12 @@ const noteText = ref('')
 const savingNote = ref(false)
 const noteSavedTip = ref('')
 
-const currentQuestion = computed(() => questions.value[currentIndex.value] || null)
+const activeQuestion = computed(
+  () => questions.value.find((q) => q.id === activeQuestionId.value) || null
+)
+const activeQuestionNo = computed(() =>
+  questions.value.findIndex((q) => q.id === activeQuestionId.value) + 1
+)
 const filteredSpeakers = computed(() => {
   if (!selectedBatchId.value) return speakers.value
   return speakers.value.filter((s) => s.batch_id === selectedBatchId.value)
@@ -135,14 +134,45 @@ watch(selectedBatchId, () => {
   }
 })
 
-async function loadBootstrap() {  loading.value = true
+watch([selectedBatchId, selectedSpeakerId], () => {
+  refreshNoteCounts()
+})
+
+function toggleActive(q) {
+  activeQuestionId.value = activeQuestionId.value === q.id ? null : q.id
+}
+
+async function refreshNoteCounts() {
+  try {
+    const qs = new URLSearchParams()
+    if (selectedBatchId.value) qs.set('batchId', selectedBatchId.value)
+    if (selectedSpeakerId.value) qs.set('speakerId', selectedSpeakerId.value)
+    const query = qs.toString()
+    const data = await apiFetch(`/api/interview/notes${query ? `?${query}` : ''}`)
+    const map = {}
+    for (const n of data.notes || []) {
+      if (n.question_id) map[n.question_id] = (map[n.question_id] || 0) + 1
+    }
+    notesByQuestion.value = map
+  } catch {
+    // 笔记计数只做现场提示，失败不影响主流程
+  }
+}
+
+async function loadBootstrap() {
+  loading.value = true
   error.value = ''
   try {
     const data = await apiFetch('/api/interview/bootstrap')
     questions.value = data.questions || []
     batches.value = data.batches || []
     speakers.value = data.speakers || []
-    if (currentIndex.value >= questions.value.length) currentIndex.value = 0
+    if (
+      activeQuestionId.value &&
+      !questions.value.some((q) => q.id === activeQuestionId.value)
+    ) {
+      activeQuestionId.value = null
+    }
   } catch (e) {
     error.value = e.message || '加载失败'
   } finally {
@@ -154,17 +184,24 @@ async function saveNote() {
   if (!noteText.value.trim()) return
   savingNote.value = true
   noteSavedTip.value = ''
+  const linkedQuestionId = activeQuestion.value?.id || null
   try {
     await apiFetch('/api/interview/notes', {
       method: 'POST',
       body: {
         batchId: selectedBatchId.value,
         speakerId: selectedSpeakerId.value,
-        questionId: currentQuestion.value?.id || null,
+        questionId: linkedQuestionId,
         content: noteText.value.trim(),
         deviceId: getDeviceId()
       }
     })
+    if (linkedQuestionId) {
+      notesByQuestion.value = {
+        ...notesByQuestion.value,
+        [linkedQuestionId]: (notesByQuestion.value[linkedQuestionId] || 0) + 1
+      }
+    }
     noteText.value = ''
     noteSavedTip.value = '已保存'
     setTimeout(() => { noteSavedTip.value = '' }, 2500)
@@ -175,7 +212,10 @@ async function saveNote() {
   }
 }
 
-onMounted(loadBootstrap)
+onMounted(async () => {
+  await loadBootstrap()
+  if (!error.value) refreshNoteCounts()
+})
 </script>
 
 <style scoped>
@@ -191,7 +231,7 @@ onMounted(loadBootstrap)
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
-  margin-bottom: 18px;
+  margin-bottom: 14px;
 }
 
 .top-title {
@@ -214,60 +254,107 @@ onMounted(loadBootstrap)
   text-align: center;
 }
 
-.question-tabs {
-  display: flex;
-  gap: 8px;
-  overflow-x: auto;
-  padding-bottom: 6px;
-  margin-bottom: 14px;
-}
-
-.q-pill {
-  flex: 0 0 auto;
-  min-width: 38px;
-  height: 38px;
-  border-radius: 999px;
-  border: 1.5px solid var(--line);
-  background: var(--surface);
-  font-size: 14px;
-  font-weight: 700;
-  color: var(--muted);
-}
-
-.q-pill.active {
-  background: var(--ink);
-  color: #fff;
-  border-color: var(--ink);
-}
-
-.prompt-card {
-  padding: 26px 22px;
-  margin-bottom: 18px;
-}
-
-.card-head {
+.list-head {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
 }
 
-.muted {
+.list-tip {
+  font-size: 13px;
   color: var(--muted);
-  font-size: 14px;
 }
 
-.question-text {
-  margin: 18px 0 24px;
-  font-size: 26px;
-  line-height: 1.5;
-  font-weight: 700;
-  color: var(--ink);
+.question-list {
+  list-style: none;
+  margin: 0 0 18px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
 
-.nav-row {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
+.q-card {
+  width: 100%;
+  display: flex;
+  align-items: flex-start;
   gap: 12px;
+  padding: 14px 14px;
+  border-radius: var(--radius);
+  border: 1.5px solid var(--line);
+  background: var(--surface);
+  text-align: left;
+  transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+}
+
+.q-card.active {
+  border-color: var(--green);
+  background: var(--green-soft);
+  box-shadow: 0 4px 14px rgba(45, 106, 79, 0.12);
+}
+
+.q-no {
+  flex: 0 0 auto;
+  width: 32px;
+  height: 32px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--surface-alt);
+  color: var(--muted);
+  font-size: 15px;
+  font-weight: 800;
+}
+
+.q-no.active {
+  background: var(--green);
+  color: #fff;
+}
+
+.q-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.q-text {
+  font-size: 18px;
+  line-height: 1.6;
+  font-weight: 600;
+  color: var(--ink);
+  word-break: break-word;
+}
+
+.q-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.q-flag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.6;
+}
+
+.q-flag-current {
+  background: var(--green);
+  color: #fff;
+}
+
+.q-flag-note {
+  background: var(--amber-soft);
+  color: var(--amber);
 }
 
 .notes-card {
@@ -278,11 +365,20 @@ onMounted(loadBootstrap)
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 12px;
+  margin-bottom: 8px;
 }
 .notes-head h3 {
   margin: 0;
   font-size: 15px;
+}
+
+.notes-linked {
+  margin: 0 0 12px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.notes-linked strong {
+  color: var(--ink);
 }
 
 .notes-meta {
@@ -295,6 +391,9 @@ onMounted(loadBootstrap)
 @media (max-width: 560px) {
   .notes-meta {
     grid-template-columns: 1fr;
+  }
+  .q-text {
+    font-size: 17px;
   }
 }
 </style>
